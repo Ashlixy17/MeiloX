@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.screen.setting
 
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 
@@ -17,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,8 +49,11 @@ import com.ljyh.mei.utils.rememberEnumPreference
 import com.ljyh.mei.utils.rememberPreference
 import com.ljyh.mei.utils.setClipboard
 import com.ljyh.mei.data.network.NeteaseSessionType
-import com.ljyh.mei.ui.screen.account.logoutNetease
+import com.ljyh.mei.source.shared.SharedOnlineSession
+import com.ljyh.mei.ui.screen.account.SourceSessionEntryPoint
 import com.ljyh.mei.ui.screen.account.rememberNeteaseSessionType
+import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -61,13 +66,30 @@ fun GeneralSettings() {
     val profileViewModel: com.ljyh.mei.ui.screen.source.SourceProfileViewModel = androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel(LocalActivity.current as ComponentActivity)
     val profile by profileViewModel.state.collectAsState()
     val sessionType = rememberNeteaseSessionType(profile.providerId)
-    val canLogout = profile.account != null && "logout" in profile.features["login"].orEmpty()
-    var showLogoutConfirmation by remember { mutableStateOf(false) }
+    val loginActions = profile.features["login"].orEmpty()
+    val logoutTitle = when (sessionType) {
+        NeteaseSessionType.Mobile -> stringResource(R.string.netease_logout)
+        NeteaseSessionType.Web -> stringResource(R.string.netease_logout_web)
+        NeteaseSessionType.None, null ->
+            if ("sessionState" in loginActions) null else stringResource(R.string.account_sign_out)
+    }
+    val accountRef = profile.account?.ref
+    val providerId = profile.providerId
+    val canLogout = logoutTitle != null && accountRef != null && "logout" in loginActions
+    val onlineRepository = remember(context.applicationContext) {
+        EntryPointAccessors.fromApplication(context.applicationContext, SourceSessionEntryPoint::class.java).onlineRepository()
+    }
+    var logoutSession by remember(providerId, accountRef) { mutableStateOf<SharedOnlineSession?>(null) }
     val scope = rememberCoroutineScope()
-    val logoutTitle = stringResource(
-        if (sessionType == NeteaseSessionType.Mobile) R.string.netease_logout
-        else R.string.netease_logout_web,
-    )
+
+    LaunchedEffect(logoutSession) {
+        val session = logoutSession ?: return@LaunchedEffect
+        try {
+            session.features().awaitInvalidation()
+        } finally {
+            if (logoutSession === session) logoutSession = null
+        }
+    }
 
     MeiloXPinnedListPage(
         title = stringResource(R.string.general_settings),
@@ -131,21 +153,48 @@ fun GeneralSettings() {
                 )
                 if (canLogout) {
                     GlasmioListRow(
-                        title = logoutTitle,
+                        title = logoutTitle.orEmpty(),
                         systemName = "rectangle.portrait.and.arrow.forward",
-                        onClick = { showLogoutConfirmation = true },
+                        onClick = {
+                            scope.launch {
+                                val session = onlineRepository.screen("source-logout", providerId)
+                                try {
+                                    session.features().ensureCurrent()
+                                    val current = profileViewModel.state.value
+                                    if (current.providerId == providerId && current.account?.ref == accountRef) {
+                                        logoutSession = session
+                                    }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, R.string.load_failed, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
                     )
                 }
             }
         }
     }
+    val pendingLogout = logoutSession
     NeteaseLogoutConfirmation(
-        visible = showLogoutConfirmation && canLogout,
-        title = logoutTitle,
-        onDismiss = { showLogoutConfirmation = false },
-        onConfirm = {
-            showLogoutConfirmation = false
-            scope.launch { logoutNetease(context, profile.providerId) }
+        visible = pendingLogout != null && canLogout,
+        title = logoutTitle.orEmpty(),
+        onDismiss = { if (logoutSession === pendingLogout) logoutSession = null },
+        onConfirm = confirm@{
+            if (pendingLogout == null || logoutSession !== pendingLogout) return@confirm
+            logoutSession = null
+            val current = profileViewModel.state.value
+            if (current.providerId != providerId || current.account?.ref != accountRef) return@confirm
+            scope.launch {
+                try {
+                    pendingLogout.logout()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    Toast.makeText(context, R.string.account_sign_out_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
         },
     )
 }

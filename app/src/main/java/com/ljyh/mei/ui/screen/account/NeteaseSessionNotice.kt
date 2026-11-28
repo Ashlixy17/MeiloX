@@ -14,6 +14,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.NeteaseWebSessionNoticeDismissedKey
 import com.ljyh.mei.data.network.NeteaseSessionType
+import com.ljyh.mei.source.shared.OnlineSessionKind
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
 import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
@@ -23,10 +24,11 @@ import com.ljyh.mei.utils.dataStore
 import kotlinx.coroutines.launch
 
 @Composable
-fun rememberNeteaseSessionType(providerId: String? = null): NeteaseSessionType = when (rememberSourceSessionState(providerId).kind) {
-    com.ljyh.mei.source.shared.OnlineSessionKind.None -> NeteaseSessionType.None
-    com.ljyh.mei.source.shared.OnlineSessionKind.Mobile -> NeteaseSessionType.Mobile
-    else -> NeteaseSessionType.Web
+internal fun rememberNeteaseSessionType(providerId: String? = null): NeteaseSessionType? = when (rememberSourceSessionState(providerId)?.kind) {
+    OnlineSessionKind.None -> NeteaseSessionType.None
+    OnlineSessionKind.Mobile -> NeteaseSessionType.Mobile
+    OnlineSessionKind.Web, OnlineSessionKind.Other -> NeteaseSessionType.Web
+    null -> null
 }
 
 @Composable
@@ -35,14 +37,15 @@ fun NeteaseLegacyWebSessionNotice() {
     val navController = LocalNavController.current
     val preferences by context.dataStore.data.collectAsStateWithLifecycle(initialValue = null)
     val session = rememberSourceSessionState()
-    val sourceDismissedKey = remember(session.providerId) {
-        androidx.datastore.preferences.core.booleanPreferencesKey("source_session_notice_dismissed:" + session.providerId)
+    val providerId = session?.providerId.orEmpty()
+    val sourceDismissedKey = remember(providerId) {
+        androidx.datastore.preferences.core.booleanPreferencesKey("source_session_notice_dismissed:" + providerId)
     }
     var handledThisLaunch by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     NeteaseLegacyWebSessionDialog(
-        visible = !handledThisLaunch && session.providerId == com.ljyh.mei.source.api.ProviderIds.NETEASE &&
-            session.kind == com.ljyh.mei.source.shared.OnlineSessionKind.Web &&
+        visible = !handledThisLaunch && providerId == com.ljyh.mei.source.api.ProviderIds.NETEASE &&
+            session?.kind == OnlineSessionKind.Web &&
             preferences?.get(sourceDismissedKey) != true && preferences?.get(NeteaseWebSessionNoticeDismissedKey) != true,
         onDismiss = { handledThisLaunch = true },
         onDoNotRemind = {
@@ -53,7 +56,7 @@ fun NeteaseLegacyWebSessionNotice() {
         },
         onSignInAgain = {
             handledThisLaunch = true
-            Screen.NeteaseLogin.navigate(navController) { addQuery("providerId", session.providerId) }
+            Screen.NeteaseLogin.navigate(navController) { addQuery("providerId", providerId) }
         },
     )
 }

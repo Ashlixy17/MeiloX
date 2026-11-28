@@ -6,6 +6,7 @@ import com.ljyh.mei.source.api.*
 import com.ljyh.mei.source.core.ProviderRegistry
 import com.ljyh.mei.source.core.SourcePreferences
 import com.ljyh.mei.source.core.SourceRouter
+import com.ljyh.mei.source.script.ScriptMusicProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -27,7 +28,7 @@ data class SourceProfileState(
 @HiltViewModel
 class SourceProfileViewModel internal constructor(
     preferences: SourcePreferences,
-    registry: ProviderRegistry,
+    private val registry: ProviderRegistry,
     private val readAccount: suspend (String, Boolean) -> SourceAccount?,
     private val exportAccount: suspend (String) -> Pair<String, String>,
 ) : ViewModel() {
@@ -48,6 +49,7 @@ class SourceProfileViewModel internal constructor(
     val state = mutableState.asStateFlow()
     init {
         viewModelScope.launch {
+            registry.awaitInitialized()
             var displayedOwner: Triple<MusicProvider?, String?, String?>? = null
             var completedForcedRefresh = 0L
             combine(preferences.settings.map { it.preferredBrowseProvider }.distinctUntilChanged(), registry.revision, refreshVersion) { id, _, refresh -> id to refresh }
@@ -104,6 +106,14 @@ class SourceProfileViewModel internal constructor(
         if (force) forcedRefreshVersion = next
         refreshVersion.value = next
     }
+
+    internal suspend fun awaitAccountEntry(providerId: String): SourceProfileState? =
+        state.map { profile ->
+            val localSession = (registry.provider(providerId) as? ScriptMusicProvider)?.localSession?.value
+            if (profile.providerId == providerId && profile.loading && profile.account == null &&
+                localSession?.authenticated == false) profile.copy(loading = false) else profile
+        }.first { it.providerId != providerId || !it.loading || it.account != null }
+            .takeIf { it.providerId == providerId }
 
     suspend fun exportSession(providerId: String): Pair<String, String> = exportAccount(providerId)
 }

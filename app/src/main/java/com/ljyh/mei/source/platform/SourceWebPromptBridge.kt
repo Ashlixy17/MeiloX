@@ -95,6 +95,10 @@ internal class SourceWebPromptBridge(
             "device.info" -> JsonObject().apply {
                 addProperty("deviceName", Build.MODEL); addProperty("os", "android"); addProperty("osVersion", Build.VERSION.RELEASE)
                 addProperty("sdkNamespace", page.owner.sdkNamespace)
+                page.recipe.clientAppVersion?.let {
+                    addProperty("appVersion", it)
+                    addProperty("appver", it)
+                }
                 addProperty("screenWidth", view.width / density); addProperty("screenHeight", view.height / density)
                 addProperty("statusBarHeight", 0); addProperty("navigationBarHeight", 0)
             }

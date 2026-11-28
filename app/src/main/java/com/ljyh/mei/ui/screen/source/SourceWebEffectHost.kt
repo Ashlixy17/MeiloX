@@ -1,6 +1,7 @@
 package com.ljyh.mei.ui.screen.source
 
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.net.http.SslError
@@ -56,6 +57,7 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import com.google.gson.JsonObject
 import com.ljyh.mei.R
+import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.platform.SourceWebEffects
 import com.ljyh.mei.source.platform.SourceWebPromptBridge
@@ -90,6 +92,8 @@ private fun SourceWebPage(page: SourceWebRequest, modifier: Modifier) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val dark = LocalGlassColors.current.isDark
+    val neteaseAccountPage = page.scope.providerId == ProviderIds.NETEASE &&
+        page.scope.feature == "web" && page.scope.action == "openPage"
     val profileName = remember(page) {
         val identity = "${page.scope.providerId}\n${page.scope.instanceId.value}"
         "meilox-source-session-" + MessageDigest.getInstance("SHA-256")
@@ -190,6 +194,7 @@ private fun SourceWebPage(page: SourceWebRequest, modifier: Modifier) {
                         val promptScope = CoroutineScope(coroutineScope.coroutineContext + SupervisorJob(coroutineScope.coroutineContext[Job]))
                         transport = network
                         settings.apply {
+                            page.recipe.userAgentSuffix?.let { userAgentString = "$userAgentString $it" }
                             javaScriptEnabled = true
                             domStorageEnabled = true
                             blockNetworkLoads = false
@@ -237,10 +242,28 @@ private fun SourceWebPage(page: SourceWebRequest, modifier: Modifier) {
                         bridge = prompts
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                                return !page.isActive
+                                return handleNavigation(request.url)
                             }
                             @Deprecated("Required for WebView implementations using the legacy callback")
-                            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = !page.isActive
+                            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
+                                handleNavigation(Uri.parse(url))
+
+                            private fun handleNavigation(url: Uri): Boolean {
+                                if (!page.isActive) return true
+                                if (neteaseAccountPage && url.scheme == "orpheus") {
+                                    if (url.host == "openurl") {
+                                        val target = url.getQueryParameter("url")
+                                        val checked = target?.let { runCatching { page.recipe.checkedPageUrl(it) }.getOrNull() }
+                                        if (checked != null) coroutineScope.launch { open(checked, false) }
+                                    } else if (page.recipe.navigation(url.toString(), page.owner) != null &&
+                                        lastGesture > 0 && SystemClock.elapsedRealtime() - lastGesture in 0..1500
+                                    ) {
+                                        coroutineScope.launch { open(url.toString(), true) }
+                                    }
+                                    return true
+                                }
+                                return false
+                            }
                             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                                 pageError = false
                                 canGoBack = view.canGoBack()
@@ -321,7 +344,11 @@ private fun SourceWebPage(page: SourceWebRequest, modifier: Modifier) {
             network.installCookies()
             page.scope.ensureCurrent()
             initialized = true
-            view.loadUrl(page.recipe.url)
+            if (neteaseAccountPage) {
+                view.loadUrl(page.recipe.url, mapOf("X-Requested-With" to "com.netease.cloudmusic"))
+            } else {
+                view.loadUrl(page.recipe.url)
+            }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { page.fail(SourceErrorCode.PLUGIN) }
     }

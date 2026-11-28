@@ -22,7 +22,7 @@ import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.ui.screen.source.SourceProfileViewModel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
-import com.ljyh.mei.ui.component.openSourceProfile
+import com.ljyh.mei.ui.component.sourceProfileClick
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -57,6 +57,7 @@ fun SettingScreen(
     val navController = LocalNavController.current
     val profileViewModel: SourceProfileViewModel = hiltViewModel(LocalActivity.current as ComponentActivity)
     val profile by profileViewModel.state.collectAsState()
+    val openAccount = sourceProfileClick(profileViewModel, profile.providerId)
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     MeiloXPinnedListPage(
         title = stringResource(R.string.settings),
@@ -65,13 +66,11 @@ fun SettingScreen(
     ) {
         if ("accountProfile" in profile.features["account"].orEmpty()) {
             item { SettingsSectionTitle(stringResource(R.string.settings_account)) }
-            item { SourceSettingsAccountGroup(profile, profileViewModel::refresh) }
+            item { SourceSettingsAccountGroup(profile, openAccount) }
         } else if (profile.providerId.isNotBlank() && profile.providerId != ProviderIds.LOCAL) {
             item { SettingsSectionTitle(stringResource(R.string.settings_account)) }
             item { GlasmioGroupedList {
-                SettingsEntry(profile.account?.displayName ?: profile.providerName, "person.crop.circle", false) {
-                    Screen.SourceAccount.navigate(navController) { addPath(Uri.encode(profile.providerId)) }
-                }
+                SettingsEntry(profile.account?.displayName ?: profile.providerName, "person.crop.circle", false, openAccount)
             } }
         }
         item { SettingsSectionTitle(stringResource(R.string.settings_application)) }
@@ -111,23 +110,24 @@ fun SettingScreen(
 }
 
 @Composable
-private fun SourceSettingsAccountGroup(profile: com.ljyh.mei.ui.screen.source.SourceProfileState, refresh: () -> Unit) {
+private fun SourceSettingsAccountGroup(profile: com.ljyh.mei.ui.screen.source.SourceProfileState, openAccount: () -> Unit) {
     val navController = LocalNavController.current
     val sessionType = rememberNeteaseSessionType(profile.providerId)
     fun open(screen: Screen) = screen.navigate(navController) { addQuery("providerId", Uri.encode(profile.providerId)) }
     GlasmioGroupedList {
         if (profile.account == null) {
-            SettingsEntry(profile.providerName, "person.crop.circle", false) { openSourceProfile(navController, profile, refresh) }
+            SettingsEntry(profile.providerName, "person.crop.circle", false, openAccount)
         } else {
             SettingsEntry(profile.account.displayName.ifBlank { stringResource(R.string.account_home) }, "person.crop.circle", false) {
                 open(Screen.AccountHome)
             }
             if ("musician" in profile.features["security"].orEmpty()) SettingsEntry(stringResource(R.string.netease_musician), "mic") { open(Screen.NeteaseMusician) }
             if ("account/security" in profile.featureRoutes) SettingsEntry(stringResource(R.string.account_security), "shield") { open(Screen.AccountSecurity) }
-            if ("preparePcQrLoginSecurity" in profile.features["login"].orEmpty()) {
+            if ((sessionType == NeteaseSessionType.Mobile || sessionType == NeteaseSessionType.Web) &&
+                "preparePcQrLoginSecurity" in profile.features["login"].orEmpty()) {
                 val canAuthorize = sessionType == NeteaseSessionType.Mobile
                 GlasmioListRow(title = stringResource(R.string.pc_qr_login), systemName = "viewfinder",
-                    subtitle = if (canAuthorize) null else stringResource(R.string.pc_qr_login_mobile_only),
+                    subtitle = if (sessionType == NeteaseSessionType.Web) stringResource(R.string.pc_qr_login_mobile_only) else null,
                     modifier = Modifier.alpha(if (canAuthorize) 1f else 0.38f),
                     onClick = if (canAuthorize) { { open(Screen.PcQrLogin) } } else null)
             }

@@ -7,6 +7,7 @@ import com.google.gson.JsonObject
 import com.ljyh.mei.data.network.SourceNativeSdk
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.source.core.ProviderRegistry
+import com.ljyh.mei.source.script.BundledSourceProvisioner
 import com.ljyh.mei.source.script.ScriptMusicProvider
 import com.ljyh.mei.source.script.ScriptNetworkPolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -67,6 +68,7 @@ class SourcePlatformEffects @Inject constructor(
                         scope.feature != "login" || scope.action != "appQrLogin") platformDenied()
                     request(effect, scope)
                 } else if (name == "netease.ursCaptcha") request(effect, scope)
+                else if (name == "netease.accountCaptcha") accountCaptcha(effect, scope, source)
                 else SourceHostEffectResult.Success(SourceNativeSdk.call(context, name,
                     effect.parameters.getAsJsonObject("arguments") ?: JsonObject(), source.platformConfiguration(), { scope.isActive }).also { scope.ensureCurrent() })
             }
@@ -106,6 +108,42 @@ class SourcePlatformEffects @Inject constructor(
                 web.handle(effect, scope, owner)
             }
             else -> SourceHostEffectResult.Failure(SourceErrorCode.UNSUPPORTED)
+        }
+    }
+
+    private suspend fun accountCaptcha(
+        effect: SourceHostEffect,
+        scope: SourceEffectScope,
+        source: ScriptMusicProvider,
+    ): SourceHostEffectResult {
+        val arguments = effect.parameters.get("arguments")
+        if (source.localSession == null || source.manifest.id != BundledSourceProvisioner.NETEASE_ID ||
+            scope.providerId != ProviderIds.NETEASE ||
+            scope.feature != "security" || scope.action != "beginPhoneBinding" ||
+            "netease.securityHeaders" !in source.manifest.permissions.nativeSdks ||
+            effect.parameters.keySet().any { it != "name" && it != "arguments" } ||
+            arguments != null && (!arguments.isJsonObject || arguments.asJsonObject.size() != 0)
+        ) platformDenied()
+        val bundled = withContext(Dispatchers.IO) {
+            runCatching { BundledSourceProvisioner.isCurrentNeteaseInstallation(context) }.getOrDefault(false)
+        }
+        if (!bundled) platformDenied()
+        scope.ensureCurrent()
+        return when (val challenge = request(effect, scope)) {
+            is SourceHostEffectResult.Failure -> challenge
+            is SourceHostEffectResult.Success -> {
+                val validate = challenge.result.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+                    ?.takeIf { it.isNotBlank() && it.length <= 8192 } ?: platformDenied()
+                val proof = SourceNativeSdk.call(context, "netease.securityHeaders", JsonObject(),
+                    source.platformConfiguration(), { scope.isActive }).asJsonObject
+                scope.ensureCurrent()
+                SourceHostEffectResult.Success(JsonObject().apply {
+                    addProperty("validate", validate)
+                    addProperty("checkToken", proof.text("checkToken"))
+                    addProperty("ydDeviceToken", proof.text("ydDeviceToken"))
+                    add("securityCookies", proof.get("securityCookies"))
+                })
+            }
         }
     }
 

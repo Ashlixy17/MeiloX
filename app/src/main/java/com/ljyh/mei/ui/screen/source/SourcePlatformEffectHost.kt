@@ -13,22 +13,26 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
+import com.ljyh.mei.data.network.AccountCaptchaWebView
 import com.ljyh.mei.data.network.NeteaseUrsCaptcha
 import com.ljyh.mei.R
 import com.ljyh.mei.source.api.SourceErrorCode
@@ -47,6 +51,7 @@ import io.github.neoruaa.glasmio.glass.GlassEmphasis
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Android launchers keep results attached to the request that opened them, including cancellation. */
@@ -82,8 +87,10 @@ fun SourcePlatformEffectHost(effects: SourcePlatformEffects) {
             val name = request.effect.parameters.get("name")?.asString
             if (name == "netease.ursCaptcha") {
                 val activity = context.activity() ?: run { request.fail(SourceErrorCode.UNAVAILABLE); return@LaunchedEffect }
-                val type = request.effect.parameters.getAsJsonObject("arguments")?.get("captchaType")?.asString.orEmpty()
-                try { request.finish(JsonPrimitive(NeteaseUrsCaptcha.validate(activity, type, request.scope.token))) }
+                try {
+                    val type = request.effect.parameters.getAsJsonObject("arguments")?.get("captchaType")?.asString.orEmpty()
+                    request.finish(JsonPrimitive(NeteaseUrsCaptcha.validate(activity, type, request.scope.token)))
+                }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { request.fail(SourceErrorCode.UNAVAILABLE) }
             }
@@ -98,6 +105,9 @@ fun SourcePlatformEffectHost(effects: SourcePlatformEffects) {
     pending?.takeIf { it.effect.type == "sdk.call" && it.effect.parameters.get("name")?.asString == "qqmusic.qrLogin" }?.let { request ->
         key(request) { QQMusicQrLogin(request) }
     }
+    SourceAccountCaptchaAlert(pending?.takeIf {
+        it.effect.type == "sdk.call" && it.effect.parameters.get("name")?.asString == "netease.accountCaptcha"
+    })
     if (page != null) Dialog(
         onDismissRequest = { page?.fail(SourceErrorCode.CANCELLED) },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -105,6 +115,58 @@ fun SourcePlatformEffectHost(effects: SourcePlatformEffects) {
         com.ljyh.mei.ui.navigation.MeiloXStandalonePageScope {
             SourceWebEffectHost(effects.web, Modifier.fillMaxSize())
         }
+    }
+}
+
+@Composable
+private fun SourceAccountCaptchaAlert(request: SourcePlatformRequest?) {
+    var attempt by remember(request) { mutableIntStateOf(0) }
+    var challengeHeight by remember(request, attempt) { mutableIntStateOf(0) }
+    var failed by remember(request, attempt) { mutableStateOf(false) }
+    val loading = challengeHeight == 0 && !failed
+    LaunchedEffect(request, attempt, loading) {
+        if (request != null && loading) {
+            delay(20_000)
+            failed = true
+        }
+    }
+    val cancel: () -> Unit = { request?.fail(SourceErrorCode.CANCELLED) }
+    GlasmioAlertDialog(
+        visible = request != null,
+        onDismissRequest = cancel,
+        title = stringResource(R.string.account_phone_binding_captcha_title),
+        message = if (failed) stringResource(R.string.account_phone_binding_captcha_load_failed) else null,
+        buttons = buildList {
+            add(GlasmioAlertButtonSpec(stringResource(R.string.cancel), cancel, GlasmioAlertButtonRole.Cancel))
+            if (failed) add(GlasmioAlertButtonSpec(stringResource(R.string.retry), onClick = { attempt++ }))
+        },
+    ) {
+        if (request != null && !failed) BoxWithConstraints(
+            Modifier.fillMaxWidth().height(if (loading) 56.dp else challengeHeight.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val width = maxWidth.value.toInt()
+            key(request, attempt, width) {
+                AndroidView(
+                    factory = { context ->
+                        AccountCaptchaWebView(context).apply {
+                            loadChallenge(
+                                namespace = "${request.scope.token}:$attempt:$width",
+                                width = width,
+                                onReady = { height -> challengeHeight = height.coerceIn(160, 320) },
+                                onFailed = { failed = true },
+                                onValidated = { request.finish(JsonPrimitive(it)) },
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().requiredHeight(if (loading) 240.dp else challengeHeight.dp)
+                        .alpha(if (loading) 0f else 1f),
+                    onRelease = { it.closeChallenge() },
+                )
+            }
+            if (loading) CircularProgressIndicator(Modifier.size(24.dp), color = LocalGlassColors.current.accent)
+        }
+        if (request != null && !failed) Spacer(Modifier.height(12.dp))
     }
 }
 

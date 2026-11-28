@@ -123,6 +123,7 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += "-DANDROID_STL=c++_shared"
+                arguments += "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
             }
         }
     }
@@ -159,8 +160,6 @@ android {
         // Direct-distribution APKs prioritize download size. Android extracts these
         // entries at install time instead of mmap'ing them directly from the APK.
         jniLibs.useLegacyPackaging = true
-        // The bundled Netease SDK and Oboe share the compatible libc++ runtime.
-        jniLibs.pickFirsts += "lib/arm64-v8a/libc++_shared.so"
         dex.useLegacyPackaging = true
     }
 }

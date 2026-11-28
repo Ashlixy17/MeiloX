@@ -36,6 +36,8 @@ import kotlin.coroutines.resumeWithException
 
 private object DeferDomainNotice
 
+internal const val SCRIPT_HEADER_LIMIT_BYTES = 16_384
+
 internal fun Request.Builder.deferDomainNotice(): Request.Builder =
     tag(DeferDomainNotice::class.java, DeferDomainNotice)
 
@@ -120,7 +122,10 @@ class ScriptNetworkPolicy(
     // Keeping the base identity also makes replacement clients take effect immediately.
     private var derivedClients: DerivedClients? = null
     private data class DerivedClients(val base: OkHttpClient, val artwork: OkHttpClient,
-        val audio: OkHttpClient, val sdk: OkHttpClient)
+        val audio: OkHttpClient, val sdk: OkHttpClient) {
+        // The explicit flow cookies are matched against the initial URL before dispatch.
+        val phoneBinding = sdk.newBuilder().followRedirects(false).build()
+    }
     private class SdkCall(val interceptor: Interceptor, val ensureCurrent: () -> Unit)
     private class NetworkCancellation(val cancellation: CancellationException) : IOException("Source request cancelled")
 
@@ -189,7 +194,7 @@ class ScriptNetworkPolicy(
     }
 
     fun validateHeaders(headers: Map<String, String>) {
-        if (headers.size > 32 || headers.entries.sumOf { it.key.length + it.value.length } > 16_384) denied()
+        if (headers.size > 32 || headers.entries.sumOf { it.key.length + it.value.length } > SCRIPT_HEADER_LIMIT_BYTES) denied()
         headers.forEach { (key, value) ->
             if (!Regex("[A-Za-z0-9!#$%&'*+.^_`|~-]+").matches(key) || value.any { it != '\t' && it !in ' '..'~' } ||
                 key.lowercase() in setOf("host", "connection", "content-length", "transfer-encoding", "proxy-authorization", "proxy-connection")) denied()
@@ -259,16 +264,34 @@ class ScriptNetworkPolicy(
         return artworkUri(file)
     }
 
-    suspend fun request(request: JsonObject, ensureCurrent: () -> Unit = {}): JsonObject = try {
-        deferredRequest(request, ensureCurrent)
+    suspend fun request(request: JsonObject, ensureCurrent: () -> Unit = {}): JsonObject =
+        request(request, ensureCurrent, phoneBindingCookies = null)
+
+    internal suspend fun request(
+        request: JsonObject,
+        ensureCurrent: () -> Unit,
+        phoneBindingCookies: NeteasePhoneBindingCookies?,
+    ): JsonObject = try {
+        deferredRequest(request, ensureCurrent, phoneBindingCookies)
     } catch (error: MissingDomain) { reportMissingDomain(error); throw error }
 
     /** Alternative API routes can recover; publish a denied host only if the whole operation fails. */
-    internal suspend fun deferredRequest(request: JsonObject, ensureCurrent: () -> Unit): JsonObject = networkDeadline(ensureCurrent) {
-        apiConcurrency.withPermit { performRequest(request, ensureCurrent) }
+    internal suspend fun deferredRequest(request: JsonObject, ensureCurrent: () -> Unit): JsonObject =
+        deferredRequest(request, ensureCurrent, phoneBindingCookies = null)
+
+    private suspend fun deferredRequest(
+        request: JsonObject,
+        ensureCurrent: () -> Unit,
+        phoneBindingCookies: NeteasePhoneBindingCookies?,
+    ): JsonObject = networkDeadline(ensureCurrent) {
+        apiConcurrency.withPermit { performRequest(request, ensureCurrent, phoneBindingCookies) }
     }
 
-    private suspend fun performRequest(request: JsonObject, ensureCurrent: () -> Unit): JsonObject {
+    private suspend fun performRequest(
+        request: JsonObject,
+        ensureCurrent: () -> Unit,
+        phoneBindingCookies: NeteasePhoneBindingCookies?,
+    ): JsonObject {
         ensureCurrent()
         val responseEncoding = responseEncoding(request)
         val rawUrl = request.get("url")?.asString ?: denied()
@@ -290,6 +313,9 @@ class ScriptNetworkPolicy(
         val requestBody = if (method in setOf("POST", "PUT", "PATCH")) (body ?: byteArrayOf()).toRequestBody() else body?.toRequestBody()
         builder.method(method, requestBody)
         val sdkName = request.get("sdk")?.takeUnless { it.isJsonNull }?.asString
+        val cookieScope = phoneBindingCookies?.takeIf {
+            sdkName == "netease.transport" && phoneBindingHttpRoute(url, method) != null
+        }
         val requestClient = if (sdkName == null) client else {
             if (sdkName !in nativeSdks) denied()
             val arguments = request.getAsJsonObject("sdkConfig")?.entrySet()?.associate {
@@ -300,9 +326,19 @@ class ScriptNetworkPolicy(
                 arguments.values.any { '\u0000' in it }) denied()
             val codec = ScriptPlatformSdk.interceptor(sdkName, configuration().toMap(), arguments.toMap())
             builder.tag(SdkCall::class.java, SdkCall(codec, ensureCurrent))
-            transports().sdk
+            transports().let { if (cookieScope == null) it.sdk else it.phoneBinding }
         }
-        return exchange(requestClient.newCall(builder.build()), ensureCurrent) { response, _ -> responsePayload(response, responseEncoding) }
+        val original = builder.build()
+        val (outgoing, sent) = cookieScope?.attach(original) ?: (original to 0)
+        return exchange(requestClient.newCall(outgoing), ensureCurrent) { response, guard ->
+            responsePayload(response, responseEncoding).apply {
+                if (cookieScope != null) {
+                    guard()
+                    addProperty("flowCookiesSent", sent)
+                    addProperty("flowCookiesSaved", cookieScope.save(response.request.url, response.headers))
+                }
+            }
+        }
     }
 
     /** The deadline includes admission, OkHttp dispatch, SDK work and consuming the body. */

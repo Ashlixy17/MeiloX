@@ -103,7 +103,7 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.R
-import com.ljyh.mei.data.network.NeteaseSessionType
+import com.ljyh.mei.source.shared.OnlineSessionKind
 import io.github.neoruaa.glasmio.ui.GlasmioButton
 import io.github.neoruaa.glasmio.ui.GlasmioCard
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
@@ -140,8 +140,9 @@ fun PcQrLoginScreen(viewModel: PcQrLoginViewModel = hiltViewModel()) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
-    val sourceSession by viewModel.sourceSession.collectAsStateWithLifecycle()
-    val isSignedIn = sourceSession.authenticated && sourceSession.kind == com.ljyh.mei.source.shared.OnlineSessionKind.Mobile
+    val boundProviderId by viewModel.boundProviderId.collectAsStateWithLifecycle()
+    val sourceSession = boundProviderId?.let { rememberSourceSessionState(it) }
+    val isSignedIn = sourceSession?.kind == OnlineSessionKind.Mobile
     val hasCamera = remember(context) {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
     }
@@ -237,9 +238,10 @@ fun PcQrLoginScreen(viewModel: PcQrLoginViewModel = hiltViewModel()) {
                         .aspectRatio(0.78f),
                 ) {
                     when {
+                        sourceSession == null -> Unit
                         !isSignedIn -> AccountRequiredContent(
                             onLogin = { showMobileLoginSheet = true },
-                            hasWebSession = sourceSession.authenticated && sourceSession.kind == com.ljyh.mei.source.shared.OnlineSessionKind.Web,
+                            hasWebSession = sourceSession.kind == OnlineSessionKind.Web,
                         )
                         !hasCamera -> UnavailableCameraContent()
                         !permissionGranted -> CameraPermissionContent(
@@ -475,7 +477,7 @@ internal fun NeteaseMobileLoginSheet(
     }
 
     val requestSmsCode = request@{
-        if (isBusy || smsCountdown > 0) return@request
+        if (isSubmitting || isSendingCode || dismissal.isDismissing || smsCountdown > 0) return@request
         val (normalizedPhone, normalizedCountryCode) = normalizedInput() ?: return@request
         val activity = context.findActivity()
         if (activity == null) {
@@ -483,9 +485,9 @@ internal fun NeteaseMobileLoginSheet(
             return@request
         }
         errorMessage = null
+        isSendingCode = true
         focusManager.clearFocus()
         scope.launch {
-            isSendingCode = true
             runCatching {
                 onRequestSmsCode(activity, normalizedPhone, normalizedCountryCode)
             }.onSuccess { authenticated ->
@@ -500,6 +502,7 @@ internal fun NeteaseMobileLoginSheet(
     }
 
     val submit = submit@{
+        if (isSubmitting || isSendingCode || dismissal.isDismissing) return@submit
         val (normalizedPhone, normalizedCountryCode) = normalizedInput() ?: return@submit
         val credentialsValid = when (loginMethod) {
             NeteaseMobileLoginMethod.Sms ->
@@ -511,9 +514,9 @@ internal fun NeteaseMobileLoginSheet(
             return@submit
         }
         errorMessage = null
+        isSubmitting = true
         focusManager.clearFocus()
         scope.launch {
-            isSubmitting = true
             runCatching {
                 when (loginMethod) {
                     NeteaseMobileLoginMethod.Sms -> onSubmitSms(normalizedPhone, normalizedCountryCode, smsCode.trim())

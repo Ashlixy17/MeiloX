@@ -176,6 +176,8 @@ class SourceWebRequest internal constructor(
 internal class SourceWebRecipe(
     val url: String,
     val title: String,
+    val userAgentSuffix: String?,
+    val clientAppVersion: String?,
     val auth: Boolean,
     val domains: Set<String>,
     val pageDomains: Set<String>,
@@ -240,8 +242,15 @@ internal class SourceWebRecipe(
                 if (!element.isJsonArray || element.asJsonArray.size() > 32) denied()
                 element.asJsonArray.map { value -> SourceWebUrlMapping.parse(value, owner) }
             }.orEmpty()
+            val userAgentSuffix = params.optionalString("userAgentSuffix", 160)?.also { suffix ->
+                if (suffix.isBlank() || suffix.any { it !in ' '..'~' }) denied()
+            }
+            val clientAppVersion = params.optionalString("clientAppVersion", 40)?.also { version ->
+                if (!Regex("[A-Za-z0-9][A-Za-z0-9.+_-]*").matches(version)) denied()
+            }
             return SourceWebRecipe(params.string("url"), params.optionalString("title", 200).orEmpty(),
-                effect.type == "web.auth", approved, requested, cookieHosts, names, aliases, mappings).also { it.checkedPageUrl(it.url) }
+                userAgentSuffix, clientAppVersion, effect.type == "web.auth",
+                approved, requested, cookieHosts, names, aliases, mappings).also { it.checkedPageUrl(it.url) }
         }
     }
 }

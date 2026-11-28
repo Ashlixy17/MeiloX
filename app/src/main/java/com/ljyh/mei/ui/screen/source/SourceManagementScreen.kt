@@ -651,6 +651,7 @@ private fun pluginReviewText(manifest: PluginManifest, reasons: List<SourceUpdat
         "netease.urs" -> "网易云账号登录"
         "netease.securityHeaders" -> "网易云设备安全"
         "netease.ursPuzzle", "netease.ursCaptcha" -> "网易云登录验证"
+        "netease.accountCaptcha" -> "网易云账号安全验证"
         "netease.history" -> "历史播放上报"
         "qqmusic.qrLogin" -> "QQ 音乐扫码登录"
         else -> it

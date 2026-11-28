@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.datastore.preferences.core.Preferences
 import com.ljyh.mei.constants.*
 import com.ljyh.mei.data.network.neteaseSessionType
+import com.ljyh.mei.source.api.ProviderIds
+import com.ljyh.mei.source.shared.OnlineSessionKind
+import com.ljyh.mei.source.shared.OnlineSessionState
 import com.ljyh.mei.utils.dataStore
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -15,7 +18,7 @@ import kotlinx.coroutines.flow.first
 /** Only these bundled, pinned bytes may receive the former built-in source's credentials. */
 internal object BundledSourceProvisioner {
     const val NETEASE_ID = "org.meilox.source.netease"
-    const val NETEASE_SHA256 = "4cc4d9cdf0d7077f17ff880d4127e970f8118330a9ba3d59df048da1da50a083"
+    const val NETEASE_SHA256 = "d8e61f9e46c1fc3c7c4ea7d19489e074e18947e334d8da8f9274c2a1b50e4d4b"
     private const val MARKER = ".netease-default-v1"
     private const val JOURNAL = ".netease-bundle-transaction"
     private val packageFiles = setOf("manifest.json", "index.js", "LICENSE", "NOTICE")
@@ -141,6 +144,28 @@ internal object BundledSourceProvisioner {
         return runCatching { contentFingerprint(directory) == recorded }.getOrDefault(false)
     }
 
+    internal fun usesBundledNetEaseSession(directory: File): Boolean {
+        val provenance = runCatching { File(directory.parentFile, MARKER).readText() }.getOrNull() ?: return false
+        return provenance.substringBefore(':') == NETEASE_SHA256 && ownsBundledInstallation(directory, provenance)
+    }
+
+    internal fun sessionState(configuration: Map<String, String>, storage: Map<String, String>): OnlineSessionState {
+        val cookie = (storage["cookie"] ?: configuration["cookie"]).orEmpty().take(16_000)
+        val header = if (cookie.isNotEmpty() && !netEaseCookieFields.containsMatchIn(cookie)) "MUSIC_U=$cookie" else cookie
+        val authenticated = '\r' !in header && '\n' !in header &&
+            header.splitToSequence(';').map(String::trim).firstOrNull { it.startsWith("MUSIC_U=") }
+                ?.removePrefix("MUSIC_U=")?.isNotEmpty() == true
+        val sessionType = storage["sessionType"]?.takeIf(String::isNotEmpty) ?: configuration["sessionType"]
+        val kind = when {
+            !authenticated -> OnlineSessionKind.None
+            sessionType.equals("mobile", ignoreCase = true) -> OnlineSessionKind.Mobile
+            else -> OnlineSessionKind.Web
+        }
+        return OnlineSessionState(ProviderIds.NETEASE, authenticated, kind)
+    }
+
+    private val netEaseCookieFields = Regex("(^|;\\s*)(MUSIC_U|MUSIC_A|__csrf|NMTID|os|deviceId)=")
+
     internal fun contentFingerprint(directory: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         packageFiles.sorted().forEach { name ->
@@ -158,6 +183,15 @@ internal object BundledSourceProvisioner {
     }.distinct()
 
     fun removed(root: File) = mark(root, "removed")
+
+    internal fun isCurrentNeteaseInstallation(context: Context): Boolean {
+        val root = File(context.filesDir, "music-sources")
+        val marker = File(root, MARKER)
+        val provenance = marker.takeIf(File::isFile)?.readText() ?: return false
+        return provenance.substringBefore(':') == NETEASE_SHA256 &&
+            ownsBundledInstallation(File(root, NETEASE_ID), provenance)
+    }
+
     internal fun matches(bytes: ByteArray): Boolean =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) } == NETEASE_SHA256
 

@@ -31,6 +31,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import com.ljyh.mei.data.network.NeteaseWireCodec
 import okhttp3.FormBody
+import okhttp3.Headers.Companion.headersOf
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.RequestBody.Companion.toRequestBody
 
 class ScriptPluginPolicyTest {
@@ -769,6 +771,229 @@ class ScriptPluginPolicyTest {
             libraryResponseSummary(label, response, json("""{"reason":"private-body","apiCode":200}""")))
     }
 
+    @Test fun smsLoginDiagnosticsOnlySummarizeKnownStagesAndStatusCodes() {
+        val frame = json("""{"url":"https://sdk.reg.163.com/uns/sdk/login/mob/sms/v1/login?query=private-query","body":"private-request"}""")
+        val label = loginRequestLabel(frame)
+        assertEquals("urs-verify", label)
+        val response = json("""{"status":200,"body":"{\"result\":\"12022\",\"data\":\"private-body\"}","setCookies":["private-cookie"]}""")
+        assertEquals("urs-verify http=200 apiCode=12022", loginResponseSummary(label, response, null))
+        val unknown = loginRequestLabel(json("""{"url":"https://example.org/uns/sdk/login/mob/sms/v1/login"}"""))
+        assertEquals("other-route http=200 apiCode=-", loginResponseSummary(unknown, response, null))
+        val invalid = json("""{"apiCode":"private-value"}""")
+        assertEquals("urs-verify http=- apiCode=-", loginResponseSummary(label, null, invalid))
+    }
+
+    @Test fun phoneBindingDiagnosticsOnlyTraceTheBindingActionsAndKnownEndpoints() {
+        val plugin = BundledSourceProvisioner.NETEASE_ID
+        val submit = json("""{"feature":"security","action":"submitPhoneBindingCode","parameters":{"code":"042391"}}""")
+        assertEquals("submitPhoneBindingCode", phoneBindingTraceAction(plugin, "feature.invoke", submit))
+        assertEquals("beginPhoneBinding", phoneBindingTraceAction(plugin, "feature.invoke",
+            json("""{"feature":"security","action":"beginPhoneBinding"}""")))
+        assertEquals("sendPhoneBindingCode", phoneBindingTraceAction(plugin, "feature.invoke",
+            json("""{"feature":"security","action":"sendPhoneBindingCode"}""")))
+        assertEquals("confirmPhoneBinding", phoneBindingTraceAction(plugin, "feature.invoke",
+            json("""{"feature":"security","action":"confirmPhoneBinding"}""")))
+        assertNull(phoneBindingTraceAction(plugin, "feature.invoke",
+            json("""{"feature":"security","action":"summary"}""")))
+        assertNull(phoneBindingTraceAction(plugin, "feature.invoke",
+            json("""{"feature":"login","action":"submitPhoneBindingCode"}""")))
+        assertNull(phoneBindingTraceAction(plugin, "account.get", submit))
+        assertNull(phoneBindingTraceAction("org.example.source", "feature.invoke", submit))
+
+        val path = "/eapi/feedback/account/cellphone/replace"
+        fun frame(url: String, method: String = "POST") =
+            json("""{"url":"$url","method":"$method","body":"private-proof","headers":{"Cookie":"private-cookie"}}""")
+        val recognized = frame("https://interface3.music.163.com$path?ignored=private-query")
+        assertEquals("phone-replace", phoneBindingRequestLabel(recognized))
+        for ((suffix, label) in mapOf(
+            "/eapi/user/binding/cellphone" to "phone-status",
+            "/eapi/user/bindorunbind/safecheck" to "phone-safecheck",
+            "$path/check" to "phone-replace-check",
+            "/eapi/middle/captcha/sent/v1" to "phone-send",
+        )) {
+            assertEquals(label, phoneBindingRequestLabel(frame("https://interface3.music.163.com$suffix")))
+        }
+        assertEquals("other-route", phoneBindingRequestLabel(frame("https://interface3.music.163.com$path/check/private-path")))
+        assertEquals("other-route", phoneBindingRequestLabel(frame("https://interface3.music.163.com$path", "GET")))
+        assertEquals("other-route", phoneBindingRequestLabel(frame("https://example.org$path")))
+        assertEquals("other-route", phoneBindingRequestLabel(frame("http://interface3.music.163.com$path")))
+        assertEquals("other-route", phoneBindingRequestLabel(frame("https://interface3.music.163.com:8443$path")))
+    }
+
+    @Test fun phoneBindingCookiesFollowProviderPathAndSecureOrigin() {
+        val jar = NeteasePhoneBindingCookies()
+        val origin = "https://interface3.music.163.com"
+        val safecheck = "$origin/eapi/user/bindorunbind/safecheck".toHttpUrl()
+        val replaceCheck = "$origin/eapi/feedback/account/cellphone/replace/check".toHttpUrl()
+        val replace = "$origin/eapi/feedback/account/cellphone/replace"
+        val send = "$origin/eapi/middle/captcha/sent/v1"
+
+        assertEquals(2, jar.save(safecheck, headersOf(
+            "Set-Cookie", "flow_check=fixture-a; Path=/eapi; Secure; HttpOnly",
+            "Set-Cookie", "flow_device=fixture-b; Domain=.music.163.com; Path=/eapi; Secure",
+        )))
+        assertEquals(1, jar.save(replaceCheck, headersOf(
+            "Set-Cookie", "flow_replace=fixture-c; Path=/eapi/feedback/account/cellphone/replace; Secure",
+        )))
+
+        val (sendRequest, sendCount) = jar.attach(phoneBindingPost(send))
+        assertEquals(2, sendCount)
+        assertEquals(setOf("flow_check=fixture-a", "flow_device=fixture-b"),
+            sendRequest.header("Cookie").orEmpty().split("; ").toSet())
+
+        val (replaceRequest, replaceCount) = jar.attach(phoneBindingPost("$replace?ignored=value"))
+        assertEquals(3, replaceCount)
+        assertEquals(setOf("flow_check=fixture-a", "flow_device=fixture-b", "flow_replace=fixture-c"),
+            replaceRequest.header("Cookie").orEmpty().split("; ").toSet())
+
+        val excluded = listOf(
+            phoneBindingPost("http://interface3.music.163.com/eapi/feedback/account/cellphone/replace"),
+            phoneBindingPost("https://interface.music.163.com/eapi/feedback/account/cellphone/replace"),
+            phoneBindingPost("https://interface3.music.163.com:8443/eapi/feedback/account/cellphone/replace"),
+            phoneBindingPost("$replace/extra"),
+            phoneBindingPost("$origin/eapi/song/detail"),
+            phoneBindingPost(replace).newBuilder().get().build(),
+        )
+        for (request in excluded) {
+            val (outgoing, count) = jar.attach(request)
+            assertEquals(request.url.toString(), 0, count)
+            assertNull(outgoing.header("Cookie"))
+        }
+    }
+
+    @Test fun phoneBindingCookiesRespectExpirationAndCannotOverrideRequestOrAccountCookies() {
+        val jar = NeteasePhoneBindingCookies()
+        val origin = "https://interface3.music.163.com"
+        val safecheck = "$origin/eapi/user/bindorunbind/safecheck".toHttpUrl()
+        val replace = "$origin/eapi/feedback/account/cellphone/replace"
+
+        jar.save(safecheck, headersOf(
+            "Set-Cookie", "flow_collision=server-value; Path=/eapi; Secure",
+            "Set-Cookie", "flow_deleted=initial-value; Path=/eapi; Secure",
+            "Set-Cookie", "flow_keep=fixture; Path=/eapi; Secure",
+            "Set-Cookie", "flow_wrong_domain=fixture; Domain=example.org; Path=/eapi; Secure",
+            "Set-Cookie", "flow_expired=fixture; Expires=Tue, 01 Jan 1980 00:00:00 GMT; Path=/eapi; Secure",
+            "Set-Cookie", "MUSIC_U=server-session; Path=/eapi; Secure",
+            "Set-Cookie", "MUSIC_A=server-anonymous-session; Path=/eapi; Secure",
+            "Set-Cookie", "__csrf=server-csrf; Path=/eapi; Secure",
+        ))
+        val (beforeDeletion, beforeCount) = jar.attach(phoneBindingPost(replace))
+        assertEquals(3, beforeCount)
+        assertEquals(setOf("flow_collision=server-value", "flow_deleted=initial-value", "flow_keep=fixture"),
+            beforeDeletion.header("Cookie").orEmpty().split("; ").toSet())
+
+        jar.save(safecheck, headersOf("Set-Cookie", "flow_deleted=; Max-Age=0; Path=/eapi; Secure"))
+
+        val original = "MUSIC_U=account-session; __csrf=account-csrf; flow_collision=request-value"
+        val request = phoneBindingPost(replace).newBuilder().header("Cookie", original).build()
+        val (outgoing, count) = jar.attach(request)
+        assertEquals(1, count)
+        assertEquals("$original; flow_keep=fixture", outgoing.header("Cookie"))
+        assertEquals(original, request.header("Cookie"))
+    }
+
+    @Test fun phoneBindingCookiesAreScopedToTheJarAndClosedPermanently() {
+        val jar = NeteasePhoneBindingCookies()
+        val origin = "https://interface3.music.163.com"
+        val replaceCheck = "$origin/eapi/feedback/account/cellphone/replace/check".toHttpUrl()
+        val request = phoneBindingPost("$origin/eapi/feedback/account/cellphone/replace")
+        val fixture = headersOf("Set-Cookie", "flow_replace=fixture; Path=/eapi; Secure")
+        assertEquals(1, jar.save(replaceCheck, fixture))
+        assertEquals(1, jar.attach(request).second)
+        assertNull(NeteasePhoneBindingCookies().attach(request).first.header("Cookie"))
+
+        jar.close()
+        assertEquals(0, jar.attach(request).second)
+        assertNull(jar.attach(request).first.header("Cookie"))
+        assertEquals(0, jar.save(replaceCheck, fixture))
+        assertNull(jar.attach(request).first.header("Cookie"))
+
+        val freshJar = NeteasePhoneBindingCookies()
+        val wrongOriginsAndRoutes = listOf(
+            "http://interface3.music.163.com/eapi/feedback/account/cellphone/replace/check",
+            "https://interface.music.163.com/eapi/feedback/account/cellphone/replace/check",
+            "https://interface3.music.163.com:8443/eapi/feedback/account/cellphone/replace/check",
+            "$origin/eapi/song/detail",
+        )
+        for (url in wrongOriginsAndRoutes) {
+            assertEquals(url, 0, freshJar.save(url.toHttpUrl(), fixture))
+        }
+        assertEquals(0, freshJar.attach(request).second)
+    }
+
+    private fun phoneBindingPost(url: String): Request = Request.Builder()
+        .url(url)
+        .post("".toRequestBody())
+        .build()
+
+    @Test fun phoneBindingDiagnosticsOnlySummarizeAllowlistedResponseMetadata() {
+        fun response(body: String, cookies: String = "[]") = json("""{"status":200,"setCookies":$cookies}""").apply {
+            addProperty("body", body)
+        }
+        val label = "phone-replace"
+        val details = response("""
+            {"code":200,"message":"private-message","data":{"replaceResult":false,"phoneCheckResult":{"exist":-1},
+            "phone":"12345678901","countryCode":86,"flowId":"private-identifier","proof":"private-proof"}}
+        """.trimIndent(), """[
+            "NMTID=private-token; Secure", "unknown-name=private-value", "NMCID=first", "NMCID=duplicate",
+            "unknown=MUSIC_A=private-value", "NMDI; Path=/invalid", "MUSIC_U=private-session", "__csrf=private-csrf"
+        ]""")
+        assertEquals(
+            "phone-replace requestStage=new http=200 apiCode=200 setCookies=8 cookieNames=[NMCID,NMTID,MUSIC_U,__csrf] " +
+                "replaceResult=boolean phoneCheckResult.exist=number",
+            phoneBindingResponseSummary(label, details, "new"),
+        )
+        assertEquals(
+            "phone-replace http=200 apiCode=- setCookies=0 cookieNames=[] replaceResult=object phoneCheckResult.exist=string",
+            phoneBindingResponseSummary(label, response(
+                """{"code":"042391","replaceResult":{"value":"private-secret"},"phoneCheckResult":{"exist":"12345678901"}}"""
+            )),
+        )
+        assertEquals(
+            "phone-replace http=200 apiCode=- setCookies=0 cookieNames=[] replaceResult=null phoneCheckResult.exist=missing",
+            phoneBindingResponseSummary(label, response("""{"code":12345678901,"data":{"replaceResult":null}}""")),
+        )
+        assertEquals("phone-replace http=200 apiCode=- setCookies=0 cookieNames=[]",
+            phoneBindingResponseSummary(label, response("<html>private"), "private-stage"))
+        assertEquals("phone-replace requestStage=old http=- apiCode=- setCookies=- cookieNames=[]",
+            phoneBindingResponseSummary(label, null, "old"))
+        assertEquals("phone-send requestStage=old http=200 apiCode=200 setCookies=8 cookieNames=[NMCID,NMTID,MUSIC_U,__csrf]",
+            phoneBindingResponseSummary("phone-send", details, "old"))
+        assertEquals(
+            "phone-replace requestStage=new http=200 apiCode=200 setCookies=8 cookieNames=[NMCID,NMTID,MUSIC_U,__csrf] " +
+                "flowCookiesSent=3 flowCookiesSaved=0 replaceResult=boolean phoneCheckResult.exist=number",
+            phoneBindingResponseSummary(label, details.deepCopy().apply {
+                addProperty("flowCookiesSent", 3)
+                addProperty("flowCookiesSaved", 0)
+            }, "new"),
+        )
+        assertEquals(
+            "phone-send http=200 apiCode=200 setCookies=0 cookieNames=[]",
+            phoneBindingResponseSummary("phone-send", response("""{"code":200}""").apply {
+                addProperty("flowCookiesSent", "12345678901")
+                addProperty("flowCookiesSaved", "private-value")
+            }),
+        )
+        assertEquals("other-route", phoneBindingResponseSummary("other-route", details))
+        assertEquals("no-request", phoneBindingResponseSummary("no-request", details))
+    }
+
+    @Test fun phoneBindingDiagnosticsOnlySummarizeKnownRequestAndResultStages() {
+        fun requestState(stage: String) = json("""{"phoneBindingFlow":{"stage":"$stage","owner":"private-owner","id":"private-id"}}""")
+        assertEquals("old", phoneBindingRequestStage("phone-send", requestState("old")))
+        assertEquals("new", phoneBindingRequestStage("phone-replace", requestState("new")))
+        assertEquals("confirm", phoneBindingRequestStage("phone-replace", requestState("confirm")))
+        assertNull(phoneBindingRequestStage("phone-safecheck", requestState("old")))
+        assertNull(phoneBindingRequestStage("phone-replace", requestState("private-stage")))
+        assertEquals("old-missing-verification",
+            phoneBindingResultStage(json("""{"stage":"old","reason":"missingVerification","message":"private-message"}""")))
+        assertEquals("old-sent", phoneBindingResultStage(json("""{"stage":"old","status":"sent"}""")))
+        assertEquals("complete", phoneBindingResultStage(json("""{"stage":"complete","message":"private-message"}""")))
+        assertEquals("rejected", phoneBindingResultStage(json("""{"stage":"rejected","message":"private-message"}""")))
+        assertEquals("continue", phoneBindingResultStage(json("""{"hostEffect":{"type":"private-proof"}}""")))
+        assertNull(phoneBindingResultStage(json("""{"stage":"private-stage","status":"private-status"}""")))
+    }
+
     @Test fun queuedScriptOperationsHaveBoundedAdmissionAndNeverRunAfterCancellation() = runTest {
         val operations = Mutex()
         var expiredStarted = false
@@ -1236,6 +1461,19 @@ class ScriptPluginPolicyTest {
             java.io.File(directory, "index.js").appendText("updated separately")
             assertFalse(BundledSourceProvisioner.ownsBundledInstallation(directory, provenance))
         } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun bundledSessionUsesStoredTypeAndHonorsExplicitLogout() {
+        val configuration = mapOf("cookie" to "MUSIC_U=fixture==; __csrf=fixture", "sessionType" to "web")
+        fun kind(storage: Map<String, String>) = BundledSourceProvisioner.sessionState(configuration, storage).kind
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.Web, kind(emptyMap()))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.Mobile, kind(mapOf("sessionType" to "Mobile")))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "")))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "MUSIC_A=fixture")))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "MUSIC_U=\nfixture")))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "   ")))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to ";junk")))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.Web, kind(mapOf("cookie" to "legacy-bare-token==")))
     }
 
     @Test fun interruptedBundledSwapsRecoverProvenanceWithoutOverwritingExternalPackages() {

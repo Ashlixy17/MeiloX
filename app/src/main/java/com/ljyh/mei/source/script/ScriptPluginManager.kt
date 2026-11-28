@@ -689,6 +689,8 @@ class ScriptPluginManager @Inject constructor(
             } else null,
             commitCompatibilityTracks = { action -> gate.read(revision, action) },
             onDomainRequest = ::publish,
+            useBundledNetEaseSession = manifest.id == BundledSourceProvisioner.NETEASE_ID &&
+                BundledSourceProvisioner.usesBundledNetEaseSession(directory),
         )
         providers[manifest.id] = provider
         registry.register(provider)

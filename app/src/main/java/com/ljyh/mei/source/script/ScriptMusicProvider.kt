@@ -2,7 +2,9 @@ package com.ljyh.mei.source.script
 
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
 import com.ljyh.mei.source.api.*
+import com.ljyh.mei.source.shared.OnlineSessionState
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
@@ -46,6 +48,7 @@ internal class ScriptMusicProvider(
     private val compatibilityTracks: CompatibilityTrackStore? = null,
     private val commitCompatibilityTracks: ((() -> Unit) -> Unit) = { it() },
     private val onDomainRequest: () -> Unit = {},
+    useBundledNetEaseSession: Boolean = false,
 ) : MusicProvider, CatalogCapability, PlaybackCapability, LyricsCapability, ResourceValidationCapability,
     FeedCapability, TypedSearchCapability, AlbumCapability, ArtistCapability, PlaylistCapability,
     AccountCapability, LibraryCapability, LikeCapability, CollectionCapability, PlaylistEditCapability,
@@ -63,6 +66,10 @@ internal class ScriptMusicProvider(
     override val featureRoutes = manifest.featureRoutes
     override val features = manifest.features
     override val linkHosts = manifest.linkHosts
+    private val mutableLocalSession = if (useBundledNetEaseSession) {
+        MutableStateFlow(BundledSourceProvisioner.sessionState(configurationSnapshot, storage()))
+    } else null
+    internal val localSession = mutableLocalSession?.asStateFlow()
     private val sessionRevision = MutableStateFlow(sessionFingerprint(storage()))
     private val catalog = runtime.catalogCache
     @Volatile private var catalogOwner = catalog.bind(instanceId.value, version, sessionRevision.value)
@@ -227,8 +234,17 @@ internal class ScriptMusicProvider(
                 addProperty("feature", feature); addProperty("action", action); add("parameters", parameters.deepCopy())
             }, onSessionCommitted, readOnlyStorage)
         }
-        if (result.isJsonObject && result.asJsonObject.has("hostEffect")) result else sanitizeFeatureArtwork(result)
-
+        if (result.isJsonObject) {
+            val response = result.asJsonObject
+            if (response.has("hostEffect")) return@validated result
+            if (response.get("status") == JsonPrimitive("failed")) {
+                when (response.get("code")) {
+                    JsonPrimitive(SourceErrorCode.AUTH_REQUIRED.name) -> throw SourceException(SourceErrorCode.AUTH_REQUIRED)
+                    JsonPrimitive(SourceErrorCode.AUTH_EXPIRED.name) -> throw SourceException(SourceErrorCode.AUTH_EXPIRED)
+                }
+            }
+        }
+        sanitizeFeatureArtwork(result)
     }
 
     private suspend fun sanitizeFeatureArtwork(value: com.google.gson.JsonElement): com.google.gson.JsonElement {
@@ -1007,6 +1023,9 @@ internal class ScriptMusicProvider(
             }
         } else null
         val readOwner = catalogOwner.takeIf { readOnlyStorage }
+        val phoneBindingCookies = currentCoroutineContext()[NeteasePhoneBindingCookies]?.takeIf {
+            localSession != null && phoneBindingTraceAction(manifest.id, operation, params) != null
+        }
         try {
             var parameters = params
             repeat(9) { segment ->
@@ -1017,7 +1036,8 @@ internal class ScriptMusicProvider(
                 if (!readOnlyStorage && inputStorage != originalStorage) saveStorage(inputStorage)
                 val verifiedUserId = catalog.account(callOwner, ::ensureCurrent).second?.ref?.accountId?.value
                 val call = runtime.invoke(File(directory, manifest.entry).readText(), manifest, operation, parameters, config(), inputStorage, network,
-                    verifiedUserId = verifiedUserId, readOnlyStorage = readOnlyStorage, ensureCurrent = {
+                    verifiedUserId = verifiedUserId, readOnlyStorage = readOnlyStorage,
+                    phoneBindingCookies = phoneBindingCookies, ensureCurrent = {
                         authorization?.check?.invoke()
                         ensureCurrent()
                         catalog.ensureOwner(callOwner)
@@ -1048,6 +1068,7 @@ internal class ScriptMusicProvider(
                             currentCoroutineContext()[InvocationOwner]?.takeIf { it.provider === this && it.owner === callOwner }?.owner = rebound
                         }
                         sessionRevision.value = next
+                        mutableLocalSession?.value = BundledSourceProvisioner.sessionState(configurationSnapshot, nextStorage)
                     }
                 }
                 ensureCurrent()

@@ -3,6 +3,7 @@ package com.ljyh.mei.data.network
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
+import android.webkit.WebSettings
 import com.ljyh.mei.AppContext
 import java.io.File
 import java.security.MessageDigest
@@ -62,16 +63,19 @@ internal object NeteaseUrsCodecSdk {
         private val certificate = context.assets.open("netease_official_signing_certificate.der").use { it.readBytes() }
         private val sdkContext = NeteaseUrsApplicationContext(privateContext, certificate)
         val crypto = NeteaseUrsCrypto(sdkContext, NeteaseUrsSdkProfile.APP_SIGN)
-        private val applicationVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+        private val defaultUserAgent by lazy {
+            runCatching { WebSettings.getDefaultUserAgent(context) }
+                .getOrNull().orEmpty().ifBlank { System.getProperty("http.agent").orEmpty() }
+        }
 
         fun common(parameters: JSONObject) {
             parameters.put("packageSign", crypto.packageSignature)
-                .put("appVersion", applicationVersion)
+                .put("appVersion", NeteaseAndroidClientProfile.APP_VERSION)
                 .put("systemVersion", Build.VERSION.SDK_INT).put("model", Build.MODEL)
                 .put("uniqueId", uniqueId).put("aId", "private").put("carrier", "private")
                 .put("resolution", "private").put("emulator", 0).put("ydUniqueId", "")
                 .put("time", System.currentTimeMillis()).put("reqId", UUID.randomUUID().toString().replace("-", ""))
-            if (!parameters.has("ua")) parameters.put("ua", System.getProperty("http.agent").orEmpty())
+            if (!parameters.has("ua")) parameters.put("ua", defaultUserAgent)
         }
     }
 }

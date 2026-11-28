@@ -7,6 +7,7 @@ import com.google.gson.GsonBuilder
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import com.ljyh.mei.BuildConfig
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
@@ -49,6 +50,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import timber.log.Timber
 
@@ -101,9 +103,10 @@ class ScriptRuntime @Inject constructor(@ApplicationContext private val context:
     internal suspend fun invoke(
         script: String, manifest: PluginManifest, operation: String, params: JsonObject,
         configuration: Map<String, String>, storage: Map<String, String>, network: ScriptNetworkPolicy,
-        verifiedUserId: String?, readOnlyStorage: Boolean = false, ensureCurrent: () -> Unit = {},
+        verifiedUserId: String?, readOnlyStorage: Boolean = false,
+        phoneBindingCookies: NeteasePhoneBindingCookies? = null, ensureCurrent: () -> Unit = {},
     ): ScriptInvocation = invoke(script, manifest, operation, params, configuration, storage,
-        request = { network.request(it, ensureCurrent) }, verifiedUserId = verifiedUserId,
+        request = { network.request(it, ensureCurrent, phoneBindingCookies) }, verifiedUserId = verifiedUserId,
         ensureCurrent = ensureCurrent, readOnlyStorage = readOnlyStorage)
 
     internal suspend fun invoke(
@@ -124,24 +127,50 @@ class ScriptRuntime @Inject constructor(@ApplicationContext private val context:
         var phase = ScriptRuntimePhase.CONNECTION
         var requestSent = false
         val traceLibrary = manifest.id == BundledSourceProvisioner.NETEASE_ID && operation in libraryTraceOperations
+        val traceLogin = manifest.id == BundledSourceProvisioner.NETEASE_ID && operation == "feature.invoke" &&
+            params.get("feature") == JsonPrimitive("login") && params.get("action") == JsonPrimitive("loginWithMobileSms")
+        val phoneBindingAction = phoneBindingTraceAction(manifest.id, operation, params)
+        val traceAccount = traceLogin || phoneBindingAction != null
+        val traceRequests = traceLibrary || traceAccount
         val libraryVersion = manifest.version.takeIf { traceLibrary && libraryTraceVersion.matches(it) } ?: "unknown"
         val attempts = mutableListOf<String>()
         var requestLabel: String? = null
+        var requestStage: String? = null
+        var phoneBindingRequestSeen = false
         var response: JsonObject? = null
         var diagnostic: JsonElement? = null
         var pluginError = false
-        fun logLibraryFailure(code: SourceErrorCode, kind: String) {
-            if (!traceLibrary) return
-            requestLabel?.let { attempts += libraryResponseSummary(it, response, diagnostic) }
-            if (attempts.isEmpty() && diagnostic != null) attempts += libraryResponseSummary("no-request", null, diagnostic)
-            val session = when ((storage["sessionType"] ?: configuration["sessionType"])?.lowercase()) {
-                "mobile" -> "mobile"
-                "web" -> "web"
-                else -> "unknown"
+        fun sessionLabel(): String = when ((storage["sessionType"] ?: configuration["sessionType"])?.lowercase()) {
+            "mobile" -> "mobile"
+            "web" -> "web"
+            else -> "unknown"
+        }
+        fun summarizeRequest(label: String): String = when {
+            phoneBindingAction != null -> phoneBindingResponseSummary(label, response, requestStage)
+            traceLogin -> loginResponseSummary(label, response, diagnostic)
+            else -> libraryResponseSummary(label, response, diagnostic)
+        }
+        fun logRequestFailure(code: SourceErrorCode, kind: String, resultStage: String = "-") {
+            if (!traceRequests) return
+            requestLabel?.let { attempts += summarizeRequest(it) }
+            if (attempts.isEmpty() && (traceAccount || diagnostic != null)) attempts += summarizeRequest("no-request")
+            if (phoneBindingAction != null) {
+                Timber.tag("ScriptRuntime").w(
+                    "NetEase phone binding failure action=%s session=%s code=%s phase=%s kind=%s stage=%s attempts=[%s]",
+                    phoneBindingAction, sessionLabel(), code, phase, kind, resultStage, attempts.joinToString(" -> "),
+                )
+                return
+            }
+            if (traceLogin) {
+                Timber.tag("ScriptRuntime").w(
+                    "NetEase SMS login failure code=%s phase=%s kind=%s attempts=[%s]",
+                    code, phase, kind, attempts.joinToString(" -> "),
+                )
+                return
             }
             Timber.tag("ScriptRuntime").w(
                 "NetEase library failure version=%s operation=%s session=%s code=%s phase=%s kind=%s attempts=[%s]",
-                libraryVersion, operation, session, code, phase, kind, attempts.joinToString(" -> "),
+                libraryVersion, operation, sessionLabel(), code, phase, kind, attempts.joinToString(" -> "),
             )
         }
         val memoryLimited = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -215,9 +244,9 @@ class ScriptRuntime @Inject constructor(@ApplicationContext private val context:
                                 phase = ScriptRuntimePhase.RESULT
                                 val result = parseScriptResult(raw, resultLimit)
                                 val envelope = result.takeIf(JsonElement::isJsonObject)?.asJsonObject
-                                if (traceLibrary) {
+                                if (traceRequests) {
                                     diagnostic = envelope?.get("diagnostic")
-                                    requestLabel?.let { attempts += libraryResponseSummary(it, response, diagnostic) }
+                                    requestLabel?.let { attempts += summarizeRequest(it) }
                                     requestLabel = null
                                 }
                                 if (envelope?.has("request") == true) {
@@ -230,8 +259,16 @@ class ScriptRuntime @Inject constructor(@ApplicationContext private val context:
                                     } ?: false
                                     phase = ScriptRuntimePhase.REQUEST
                                     requestSent = true
-                                    if (traceLibrary) {
-                                        requestLabel = libraryRequestLabel(frame)
+                                    if (traceRequests) {
+                                        requestLabel = when {
+                                            phoneBindingAction != null -> phoneBindingRequestLabel(frame)
+                                            traceLogin -> loginRequestLabel(frame)
+                                            else -> libraryRequestLabel(frame)
+                                        }
+                                        if (phoneBindingAction != null) {
+                                            requestStage = phoneBindingRequestStage(requestLabel, envelope.get("state"))
+                                            phoneBindingRequestSeen = phoneBindingRequestSeen || requestLabel != "other-route"
+                                        }
                                         response = null
                                         diagnostic = null
                                     }
@@ -250,7 +287,7 @@ class ScriptRuntime @Inject constructor(@ApplicationContext private val context:
                                     if (envelope?.has("error") == true) {
                                         val code = runCatching { SourceErrorCode.valueOf(envelope.get("error").asString) }.getOrDefault(SourceErrorCode.PLUGIN)
                                         pluginError = true
-                                        if (!traceLibrary && code == SourceErrorCode.INVALID_RESPONSE) {
+                                        if (!traceLibrary && phoneBindingAction == null && code == SourceErrorCode.INVALID_RESPONSE) {
                                             val action = params.get("action")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
                                                 ?.asString?.takeIf { candidate ->
                                                     operation == "feature.invoke" && manifest.features.values.any { candidate in it }
@@ -280,7 +317,27 @@ class ScriptRuntime @Inject constructor(@ApplicationContext private val context:
                                             )
                                         }
                                     }
-                                    return@withSandbox ScriptInvocation(envelope?.get("result") ?: result, updated)
+                                    val value = envelope?.get("result") ?: result
+                                    if (traceAccount && value.isJsonObject) {
+                                        val accountResult = value.asJsonObject
+                                        if (accountResult.get("status") == JsonPrimitive("failed")) {
+                                            val code = SourceErrorCode.entries.firstOrNull { accountResult.get("code") == JsonPrimitive(it.name) }
+                                                ?: SourceErrorCode.UNAVAILABLE
+                                            logRequestFailure(code, "failed-result")
+                                        } else if (phoneBindingAction != null) {
+                                            val stage = phoneBindingResultStage(accountResult)
+                                            when {
+                                                stage == "rejected" ->
+                                                    logRequestFailure(SourceErrorCode.UNAVAILABLE, "business-rejection", stage)
+                                                stage != null && (stage != "continue" || phoneBindingRequestSeen) ->
+                                                    Timber.tag("ScriptRuntime").i(
+                                                        "NetEase phone binding result action=%s session=%s stage=%s attempts=[%s]",
+                                                        phoneBindingAction, sessionLabel(), stage, attempts.ifEmpty { listOf("no-request") }.joinToString(" -> "),
+                                                    )
+                                            }
+                                        }
+                                    }
+                                    return@withSandbox ScriptInvocation(value, updated)
                                 }
                             }
                             throw SourceException(SourceErrorCode.PLUGIN)
@@ -291,13 +348,13 @@ class ScriptRuntime @Inject constructor(@ApplicationContext private val context:
         } catch (_: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             ensureCurrent()
-            logLibraryFailure(SourceErrorCode.TIMEOUT, "deadline")
+            logRequestFailure(SourceErrorCode.TIMEOUT, "deadline")
             throw SourceException(SourceErrorCode.TIMEOUT)
         } catch (cancelled: CancellationException) { throw cancelled
         } catch (error: SourceException) {
             ensureCurrent()
             if (memoryLimited.get()) {
-                logLibraryFailure(SourceErrorCode.PLUGIN, "heap-limit")
+                logRequestFailure(SourceErrorCode.PLUGIN, "heap-limit")
                 throw SourceException(SourceErrorCode.PLUGIN, outcomeUnknown = requestSent)
             }
             val kind = when {
@@ -305,7 +362,7 @@ class ScriptRuntime @Inject constructor(@ApplicationContext private val context:
                 error is SourceResponseSizeException -> "response-size-limit"
                 else -> error.javaClass.simpleName
             }
-            logLibraryFailure(error.code, kind)
+            logRequestFailure(error.code, kind)
             if (!traceLibrary && error is SourceRuntimeUnavailableException) {
                 Timber.tag("ScriptRuntime").w(
                     "Sandbox failure plugin=%s operation=%s code=%s phase=%s requestSent=%s kind=%s",
@@ -318,11 +375,11 @@ class ScriptRuntime @Inject constructor(@ApplicationContext private val context:
             var cause: Throwable = error
             repeat(8) { (cause as? java.util.concurrent.ExecutionException)?.cause?.let { cause = it } }
             if (resultLimit == MAX_CATALOG_RESULT_BYTES && cause is QuickJsEvaluationResultSizeLimitExceededException) {
-                logLibraryFailure(SourceErrorCode.INVALID_RESPONSE, "script-result-size-limit")
+                logRequestFailure(SourceErrorCode.INVALID_RESPONSE, "script-result-size-limit")
                 throw SourceResponseSizeException()
             }
             val failure = scriptRuntimeFailure(error, phase, memoryLimited.get(), requestSent)
-            logLibraryFailure(failure.code, cause.javaClass.simpleName)
+            logRequestFailure(failure.code, cause.javaClass.simpleName)
             if (!traceLibrary && failure.code in setOf(SourceErrorCode.UNAVAILABLE, SourceErrorCode.PLUGIN, SourceErrorCode.INVALID_RESPONSE)) {
                 // Engine exception messages may contain script data. Record fixed metadata only.
                 val kind = (error as? java.util.concurrent.ExecutionException)?.cause?.javaClass?.simpleName ?: error.javaClass.simpleName
@@ -643,6 +700,134 @@ internal fun libraryResponseSummary(label: String, response: JsonObject?, diagno
     val apiCode = details?.get("apiCode")?.takeIf { reason != null && it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
         ?.asString?.toIntOrNull()?.takeIf { it in 0..99_999 }
     return "$label http=${status ?: "-"} body=$shape chars=${body?.length ?: 0} apiCode=${apiCode ?: "-"} reason=${reason ?: "-"}"
+}
+
+internal fun loginRequestLabel(frame: JsonObject): String {
+    val url = frame.get("url")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+        ?.asString?.toHttpUrlOrNull() ?: return "other-route"
+    val route = "${url.host}${url.encodedPath}"
+    return when (route) {
+        "sdk.reg.163.com/uns/sdk/app/v1/ini" -> "urs-init"
+        "sdk.reg.163.com/uns/sdk/login/mob/sms/v1/login" -> "urs-verify"
+        "sdk.reg.163.com/uns/sdk/login/mob/sms/v1/check" -> "urs-check"
+        "interface3.music.163.com/eapi/middle/device-info/get" -> "device-registry"
+        "interface3.music.163.com/eapi/login/cellphone" -> "mobile-login"
+        else -> "other-route"
+    }
+}
+
+internal fun loginResponseSummary(label: String, response: JsonObject?, diagnostic: JsonElement?): String {
+    val httpStatus = traceNumericCode(response?.get("status"), 100..599)
+    val diagnosticCode = diagnostic?.takeIf(JsonElement::isJsonObject)?.asJsonObject?.get("apiCode")
+    val payload = if (label == "other-route") null else traceResponseBody(response)
+    val code = payload?.get("code")?.takeUnless(JsonElement::isJsonNull)
+        ?: payload?.get("result")?.takeIf { label.startsWith("urs-") }
+    val apiCode = traceNumericCode(diagnosticCode, 0..99_999) ?: traceNumericCode(code, 0..99_999, allowString = true)
+    return "$label http=${httpStatus ?: "-"} apiCode=${apiCode ?: "-"}"
+}
+
+internal fun phoneBindingTraceAction(pluginId: String, operation: String, params: JsonObject): String? {
+    if (pluginId != BundledSourceProvisioner.NETEASE_ID || operation != "feature.invoke" ||
+        params.get("feature") != JsonPrimitive("security")) return null
+    return when (params.get("action")) {
+        JsonPrimitive("beginPhoneBinding") -> "beginPhoneBinding"
+        JsonPrimitive("sendPhoneBindingCode") -> "sendPhoneBindingCode"
+        JsonPrimitive("submitPhoneBindingCode") -> "submitPhoneBindingCode"
+        JsonPrimitive("confirmPhoneBinding") -> "confirmPhoneBinding"
+        else -> null
+    }
+}
+
+private val phoneBindingTraceRoutes = mapOf(
+    "/eapi/user/binding/cellphone" to "phone-status",
+    "/eapi/user/bindorunbind/safecheck" to "phone-safecheck",
+    "/eapi/feedback/account/cellphone/replace/check" to "phone-replace-check",
+    "/eapi/middle/captcha/sent/v1" to "phone-send",
+    "/eapi/feedback/account/cellphone/replace" to "phone-replace",
+)
+private val phoneBindingInputStages = setOf("old", "new", "confirm")
+private val phoneBindingOutputStages = phoneBindingInputStages + setOf("complete", "blocked", "expired", "rejected")
+private val phoneBindingSecurityCookieNames = listOf("NMCID", "NMDI", "NMTID", "MUSIC_U", "MUSIC_A", "__csrf")
+
+internal fun phoneBindingRequestLabel(frame: JsonObject): String {
+    if (frame.get("method") != JsonPrimitive("POST")) return "other-route"
+    val url = frame.get("url")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+        ?.asString?.toHttpUrlOrNull()
+    return url?.let { phoneBindingHttpRoute(it, "POST") } ?: "other-route"
+}
+
+internal fun phoneBindingHttpRoute(url: HttpUrl, method: String): String? =
+    if (method == "POST" && url.isHttps && url.host == "interface3.music.163.com" && url.port == 443)
+        phoneBindingTraceRoutes[url.encodedPath]
+    else null
+
+internal fun phoneBindingRequestStage(label: String?, state: JsonElement?): String? {
+    if (label != "phone-send" && label != "phone-replace") return null
+    val flow = state?.takeIf(JsonElement::isJsonObject)?.asJsonObject?.get("phoneBindingFlow")
+        ?.takeIf(JsonElement::isJsonObject)?.asJsonObject
+    return flow?.get("stage")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+        ?.asString?.takeIf { it in phoneBindingInputStages }
+}
+
+internal fun phoneBindingResultStage(result: JsonObject): String? {
+    val stage = result.get("stage")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+    return when {
+        stage == "old" && result.get("reason") == JsonPrimitive("missingVerification") -> "old-missing-verification"
+        stage == "old" && result.get("status") == JsonPrimitive("sent") -> "old-sent"
+        stage == "new" && result.get("status") == JsonPrimitive("sent") -> "new-sent"
+        stage != null && stage in phoneBindingOutputStages -> stage
+        result.get("hostEffect")?.isJsonObject == true -> "continue"
+        else -> null
+    }
+}
+
+internal fun phoneBindingResponseSummary(label: String, response: JsonObject?, requestStage: String? = null): String {
+    if (label == "no-request") return "no-request"
+    if (label !in phoneBindingTraceRoutes.values) return "other-route"
+
+    val status = traceNumericCode(response?.get("status"), 100..599)
+    val payload = traceResponseBody(response)
+    val code = traceNumericCode(payload?.get("code"), 0..99_999)
+    val cookies = response?.get("setCookies")?.takeIf(JsonElement::isJsonArray)?.asJsonArray
+    val knownNames = cookies?.mapNotNullTo(mutableSetOf()) { header ->
+        header.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+            ?.substringBefore(';')?.substringBefore('=', "")?.trim()
+            ?.takeIf { it in phoneBindingSecurityCookieNames }
+    }.orEmpty()
+    val names = phoneBindingSecurityCookieNames.filter { it in knownNames }.joinToString(",")
+    val stage = requestStage?.takeIf {
+        (label == "phone-send" || label == "phone-replace") && it in phoneBindingInputStages
+    }?.let { " requestStage=$it" }.orEmpty()
+    val sent = traceNumericCode(response?.get("flowCookiesSent"), 0..32)
+    val saved = traceNumericCode(response?.get("flowCookiesSaved"), 0..32)
+    val continuity = if (sent != null && saved != null) " flowCookiesSent=$sent flowCookiesSaved=$saved" else ""
+    val prefix = "$label$stage http=${status ?: "-"} apiCode=${code ?: "-"} setCookies=${cookies?.size() ?: "-"} cookieNames=[$names]$continuity"
+    if (label != "phone-replace" || payload == null) return prefix
+
+    val data = payload.get("data")?.takeUnless(JsonElement::isJsonNull) ?: payload
+    val fields = data.takeIf(JsonElement::isJsonObject)?.asJsonObject
+    val phoneCheck = fields?.get("phoneCheckResult")?.takeIf(JsonElement::isJsonObject)?.asJsonObject
+    return "$prefix replaceResult=${traceFieldType(fields?.get("replaceResult"))} " +
+        "phoneCheckResult.exist=${traceFieldType(phoneCheck?.get("exist"))}"
+}
+
+private fun traceNumericCode(value: JsonElement?, range: IntRange, allowString: Boolean = false): Int? =
+    value?.takeIf { it.isJsonPrimitive && (it.asJsonPrimitive.isNumber || allowString && it.asJsonPrimitive.isString) }
+        ?.asString?.toIntOrNull()?.takeIf { it in range }
+
+private fun traceResponseBody(response: JsonObject?): JsonObject? =
+    response?.get("body")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+        ?.asString?.takeIf { it.length <= 65_536 }
+        ?.let { body -> runCatching { JsonParser.parseString(body) }.getOrNull()?.takeIf(JsonElement::isJsonObject)?.asJsonObject }
+
+private fun traceFieldType(value: JsonElement?): String = when {
+    value == null -> "missing"
+    value.isJsonNull -> "null"
+    value.isJsonObject -> "object"
+    value.isJsonArray -> "array"
+    value.asJsonPrimitive.isBoolean -> "boolean"
+    value.asJsonPrimitive.isNumber -> "number"
+    else -> "string"
 }
 
 internal fun scriptResultLimit(manifest: PluginManifest, operation: String, parameters: JsonObject): Int {

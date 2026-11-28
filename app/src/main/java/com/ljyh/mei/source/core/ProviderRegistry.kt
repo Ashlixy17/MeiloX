@@ -4,6 +4,7 @@ import com.ljyh.mei.source.api.*
 import com.ljyh.mei.source.local.LocalProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -12,9 +13,10 @@ import javax.inject.Singleton
 class ProviderRegistry(providers: List<MusicProvider>, startupPending: Boolean = false) {
     @Inject constructor(local: LocalProvider) : this(listOf(local), startupPending = true)
 
-    private val initialized = kotlinx.coroutines.CompletableDeferred<Unit>().apply { if (!startupPending) complete(Unit) }
-    suspend fun awaitInitialized() = initialized.await()
-    internal fun completeInitialization() { initialized.complete(Unit) }
+    private val mutableInitialized = MutableStateFlow(!startupPending)
+    internal val initialized: StateFlow<Boolean> = mutableInitialized
+    suspend fun awaitInitialized() { initialized.first { it } }
+    internal fun completeInitialization() { mutableInitialized.value = true }
 
     private val entries = ConcurrentHashMap<String, MusicProvider>()
     private val mutableProviders = MutableStateFlow<List<MusicProvider>>(emptyList())

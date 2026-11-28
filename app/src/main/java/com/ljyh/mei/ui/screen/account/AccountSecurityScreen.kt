@@ -11,6 +11,7 @@ import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
 
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -26,6 +27,18 @@ fun AccountSecurityScreen(viewModel: AccountSecurityViewModel = hiltViewModel())
     val navController = LocalNavController.current
     val sessionType = rememberNeteaseSessionType(viewModel.providerId)
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val entry = navController.currentBackStackEntry?.takeIf {
+        it.route.substringBefore('?') == Screen.AccountSecurity.route
+    }
+    LaunchedEffect(entry?.route) {
+        val handle = entry?.savedStateHandle ?: return@LaunchedEffect
+        handle.getStateFlow(PHONE_BINDING_CHANGED, false).collect { changed ->
+            if (changed) {
+                handle[PHONE_BINDING_CHANGED] = false
+                viewModel.refresh()
+            }
+        }
+    }
     val openPage: (OfficialNeteasePage) -> Unit = { page ->
         Screen.AccountWeb.navigate(navController) { addPath(page.name); viewModel.providerId?.let { addQuery("providerId", it) } }
     }
@@ -45,7 +58,7 @@ fun AccountSecurityScreen(viewModel: AccountSecurityViewModel = hiltViewModel())
                         systemName = "person.crop.circle",
                         onClick = { Screen.NeteaseLogin.navigate(navController) { viewModel.providerId?.let { addQuery("providerId", it) } } },
                     )
-                } else {
+                } else if (sessionType != null) {
                     GlasmioListRow(
                         title = stringResource(R.string.account_phone_binding),
                         systemName = "iphone",

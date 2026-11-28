@@ -11,7 +11,10 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -70,12 +73,11 @@ class PcQrLoginViewModel @Inject constructor(
     onlineRepository: SharedOnlineRepository,
     savedStateHandle: androidx.lifecycle.SavedStateHandle,
 ) : ViewModel() {
-    private val repository = onlineRepository.screen("pc-qr-login", savedStateHandle["providerId"])
-    private val _sourceSession = kotlinx.coroutines.flow.MutableStateFlow(com.ljyh.mei.source.shared.OnlineSessionState(savedStateHandle.get<String>("providerId").orEmpty(), false, com.ljyh.mei.source.shared.OnlineSessionKind.None))
-    val sourceSession = _sourceSession.asStateFlow()
-    private var sourceWatchJob: Job? = null
+    private val repository = onlineRepository.screen("pc-qr-login", savedStateHandle.get<String>("providerId"))
+    private val mutableBoundProviderId = MutableStateFlow<String?>(null)
+    internal val boundProviderId = mutableBoundProviderId.asStateFlow()
 
-    private val _state = kotlinx.coroutines.flow.MutableStateFlow(
+    private val _state = MutableStateFlow(
         PcQrLoginUiState(phase = PcQrLoginPhase.Preparing),
     )
     val state = _state.asStateFlow()
@@ -84,14 +86,20 @@ class PcQrLoginViewModel @Inject constructor(
     private var generation = 0L
     private var ignoredRawValues: Set<String> = emptySet()
 
-    init { observeSession() }
-
-    private fun observeSession() {
-        sourceWatchJob?.cancel()
-        sourceWatchJob = viewModelScope.launch { repository.sessionChanges.collect { owner ->
-            _sourceSession.value = if (owner.isBlank()) com.ljyh.mei.source.shared.OnlineSessionState(_sourceSession.value.providerId, false, com.ljyh.mei.source.shared.OnlineSessionKind.None)
-            else repository.sessionState()
-        } }
+    init {
+        viewModelScope.launch {
+            try {
+                repository.sessionChanges.collect { id ->
+                    if (id.isNotBlank()) mutableBoundProviderId.value = id
+                }
+            } finally {
+                if (currentCoroutineContext().isActive && _state.value.phase != PcQrLoginPhase.Success) {
+                    actionJob?.cancel()
+                    generation++
+                    _state.value = PcQrLoginUiState(PcQrLoginPhase.Exit)
+                }
+            }
+        }
     }
 
     suspend fun loginWithMobilePassword(
@@ -100,7 +108,6 @@ class PcQrLoginViewModel @Inject constructor(
         password: String,
     ) {
         repository.loginWithMobilePassword(phone, countryCode, password)
-        observeSession()
     }
 
     suspend fun requestMobileSmsCode(
@@ -108,9 +115,7 @@ class PcQrLoginViewModel @Inject constructor(
         phone: String,
         countryCode: String,
     ): Boolean {
-        val authenticated = repository.requestMobileSmsCode(phone, countryCode)
-        if (authenticated) observeSession()
-        return authenticated
+        return repository.requestMobileSmsCode(phone, countryCode)
     }
 
     suspend fun loginWithMobileSms(
@@ -119,7 +124,6 @@ class PcQrLoginViewModel @Inject constructor(
         code: String,
     ) {
         repository.loginWithMobileSms(phone, countryCode, code)
-        observeSession()
     }
 
     fun prepare() {

@@ -130,6 +130,8 @@ class NetEaseScriptInstrumentedTest {
         assertEquals(2, manifest.apiVersion)
         val runtime = ScriptRuntime(context)
         val parser = ScriptContentParser(manifest.providerId, manifest.apiVersion, emptySet()) { "" }
+        val router = EntryPointAccessors.fromApplication(context, DownloadSourceEntryPoint::class.java).sourceRouter()
+        withTimeout(10_000) { router.registry.awaitInitialized() }
         val preferences = context.dataStore.data.first()
         val configuration = mapOf("cookie" to "MUSIC_U=fixture-session", "sessionType" to "mobile", "userId" to "7")
         suspend fun invoke(
@@ -223,6 +225,7 @@ class NetEaseScriptInstrumentedTest {
     }
 
     @Test fun packagedNativeCodecsAndDeviceIdentityRemainAvailableWithoutOnlineBusiness() = runBlocking {
+        Class.forName("com.aegis.sdk.AegisNative")
         val body = "playback-native-smoke".toByteArray()
         val encoded = NcblCodec.encode("{}".toByteArray(), body)
         assertArrayEquals(byteArrayOf(0x4e, 0x43, 0x42, 0x4c), encoded.copyOfRange(0, 4))

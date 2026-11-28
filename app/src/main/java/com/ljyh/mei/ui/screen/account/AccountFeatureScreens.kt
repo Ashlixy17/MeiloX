@@ -134,7 +134,7 @@ fun MusicianAccountScreen(viewModel: MusicianAccountViewModel = hiltViewModel())
                     )
                 }
             }
-        } else {
+        } else if (session != null) {
             if (state.loading) item { AccountFeatureLoading() }
             state.data?.let { account ->
                 item {

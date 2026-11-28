@@ -417,14 +417,3 @@ class NeteaseLoginViewModel @Inject constructor(
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) { false }
 }
-
-@dagger.hilt.EntryPoint
-@dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
-internal interface OnlineLogoutEntryPoint {
-    fun onlineRepository(): SharedOnlineRepository
-}
-
-suspend fun logoutNetease(context: android.content.Context, providerId: String? = null) {
-    dagger.hilt.android.EntryPointAccessors.fromApplication(context, OnlineLogoutEntryPoint::class.java)
-        .onlineRepository().screen("source-logout", providerId).logout()
-}

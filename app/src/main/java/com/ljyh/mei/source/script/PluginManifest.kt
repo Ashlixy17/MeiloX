@@ -168,7 +168,13 @@ data class PluginManifest(
                     }
                 })
                 require(manifest.permissions.nativeSdks.all { it in setOf("netease.transport", "netease.urs",
-                    "netease.securityHeaders", "netease.ursPuzzle", "netease.ursCaptcha", "netease.history", "qqmusic.qrLogin") })
+                    "netease.securityHeaders", "netease.ursPuzzle", "netease.ursCaptcha", "netease.accountCaptcha",
+                    "netease.history", "qqmusic.qrLogin") })
+                if ("netease.accountCaptcha" in manifest.permissions.nativeSdks) {
+                    require(manifest.id == BundledSourceProvisioner.NETEASE_ID && manifest.providerId == "netease" &&
+                        "beginPhoneBinding" in manifest.features["security"].orEmpty() && "sdk.call" in manifest.permissions.effects &&
+                        "netease.securityHeaders" in manifest.permissions.nativeSdks)
+                }
                 if ("qqmusic.qrLogin" in manifest.permissions.nativeSdks) {
                     require(manifest.id == "org.meilox.qqmusic" && manifest.providerId == "qqmusic" &&
                         "appQrLogin" in manifest.features["login"].orEmpty() && "sdk.call" in manifest.permissions.effects &&

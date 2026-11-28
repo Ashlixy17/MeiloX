@@ -102,6 +102,40 @@ class HomeRepositoryTest {
         assertEquals(Screen.AccountHome, sourceProfileFeatureScreen(profile.copy(account = account, error = SourceErrorCode.NETWORK)))
     }
 
+    @Test fun firstProfileEntryWaitsForColdStartAccountState() = runTest(dispatcher) {
+        val provider = ProfileProvider(features = mapOf("login" to setOf(
+            "webLogin", "loginWithMobilePassword", "requestMobileSmsCode", "loginWithMobileSms",
+        )))
+        provider.value = null
+        val pending = CompletableDeferred<Unit>()
+        provider.pending = pending
+        val registry = ProviderRegistry(emptyList(), startupPending = true)
+        val preferences = SourcePreferences(MemoryPreferences())
+        preferences.update { it.copy(preferredBrowseProvider = provider.id) }
+        val model = SourceProfileViewModel(preferences, registry,
+            readAccount = { _, _ -> provider.account() },
+            exportAccount = { error("Unexpected export") }).also(models::add)
+
+        runCurrent()
+        assertTrue(model.state.value.providerId.isEmpty())
+        registry.register(provider)
+        runCurrent()
+        assertTrue(model.state.value.providerId.isEmpty())
+        assertEquals(0, provider.reads)
+
+        registry.completeInitialization()
+        runCurrent()
+        assertEquals(provider.id, model.state.value.providerId)
+        assertTrue(model.state.value.loading)
+
+        val firstClick = async { model.awaitAccountEntry(provider.id) }
+        runCurrent()
+        assertFalse(firstClick.isCompleted)
+        pending.complete(Unit)
+        assertEquals(Screen.NeteaseLogin, firstClick.await()?.let(::sourceProfileFeatureScreen))
+        assertEquals(1, provider.reads)
+    }
+
     @Test fun sharedProfileRetriesInitialFailuresAndKeepsOnlyTheCurrentAccount() = runTest(dispatcher) {
         val provider = ProfileProvider()
         val registry = ProviderRegistry(listOf(provider))
@@ -669,8 +703,11 @@ class HomeRepositoryTest {
         override val data = MutableStateFlow(emptyPreferences())
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences) = transform(data.value).also { data.value = it }
     }
-    private class ProfileProvider(override val instanceId: ProviderInstanceId = ProviderInstanceId("fixture:profile")) : MusicProvider,
-        AccountCapability, AccountRevisionCapability, FeatureContribution, LibraryCapability, PlaylistCapability {
+    private class ProfileProvider(
+        override val instanceId: ProviderInstanceId = ProviderInstanceId("fixture:profile"),
+        override val features: Map<String, Set<String>> = emptyMap(),
+    ) : MusicProvider, AccountCapability, AccountRevisionCapability, FeatureContribution, LibraryCapability, PlaylistCapability,
+        SourceFeatureCapability {
         override val id = "profile"
         override val displayName = "Profile"
         override var version = "1"
@@ -678,6 +715,8 @@ class HomeRepositoryTest {
         override val collections = setOf(LibraryCollection.LIKED_TRACKS, LibraryCollection.CREATED_PLAYLISTS)
         override val accountRevision = MutableStateFlow<String?>("first-account")
         override val featureRoutes = setOf("account/home", "account/login")
+        override suspend fun invokeFeature(feature: String, action: String, parameters: JsonObject): JsonElement =
+            error("Unexpected feature invocation")
         var value: SourceAccount? = SourceAccount(SourceAccountRef(instanceId, ProviderAccountId("account")), "Account")
         var failure: SourceErrorCode? = null
         var pending: CompletableDeferred<Unit>? = null

@@ -334,10 +334,13 @@ class SourceResolutionTest {
     @Test fun webRecipesOnlyMapDeclaredFeatureActionsAndFixedPromptVerbs() {
         val owner = SourceWebOwner(setOf("music.example.com"), sdkNamespace = "fixture.web", features = mapOf("web" to setOf("openPage")))
         val parameters = com.google.gson.JsonParser.parseString("""{
-            "url":"https://music.example.com/","bridgeAliases":{"page.setTitle":"page.title"},
+            "url":"https://music.example.com/","userAgentSuffix":"ExampleMusic/9.6.36","clientAppVersion":"9.6.36",
+            "bridgeAliases":{"page.setTitle":"page.title"},
             "urlMappings":[{"scheme":"fixture","host":"page","pathPrefix":"/artist","feature":"web","action":"openPage","parameters":{"page":"Artist"}}]
         }""").asJsonObject
         val recipe = SourceWebRecipe.parse(SourceHostEffect("web.page", parameters), owner)
+        assertEquals("ExampleMusic/9.6.36", recipe.userAgentSuffix)
+        assertEquals("9.6.36", recipe.clientAppVersion)
         assertEquals("page.title", recipe.bridgeAliases["page.setTitle"])
         assertEquals("Artist", recipe.navigation("fixture://page/artist/details", owner)?.parameters?.get("page")?.asString)
         assertNull(recipe.navigation("fixture://page/artists", owner))
@@ -347,6 +350,8 @@ class SourceResolutionTest {
             { it.getAsJsonObject("bridgeAliases").addProperty("execute", "android.reflect") },
             { it.getAsJsonArray("urlMappings")[0].asJsonObject.addProperty("action", "deleteAccount") },
             { it.getAsJsonArray("urlMappings")[0].asJsonObject.addProperty("scheme", "intent") },
+            { it.addProperty("userAgentSuffix", "ExampleMusic/9.6.36\r\nX-Other: value") },
+            { it.addProperty("clientAppVersion", "9.6.36 (Android)") },
         )) {
             val invalid = parameters.deepCopy().also(mutate)
             try { SourceWebRecipe.parse(SourceHostEffect("web.page", invalid), owner); fail("An undeclared bridge action must be blocked") }

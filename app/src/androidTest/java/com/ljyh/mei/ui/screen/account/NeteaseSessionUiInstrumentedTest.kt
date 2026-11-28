@@ -1,8 +1,11 @@
 package com.ljyh.mei.ui.screen.account
 
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import android.os.SystemClock
@@ -12,9 +15,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
-import com.ljyh.mei.MainActivity
 import com.ljyh.mei.R
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.navigation.MeiNavigator
 import com.ljyh.mei.ui.navigation.MeiRoute
 import com.ljyh.mei.ui.screen.Screen
@@ -95,6 +98,32 @@ class NeteaseSessionUiInstrumentedTest {
         }
     }
 
+    @Test fun cancellingPhoneBindingConfirmationLeavesTheFlow() {
+        var exited = false
+        var retried = false
+        var submitted = false
+        show({
+            CompositionLocalProvider(LocalPlayerAwareWindowInsets provides WindowInsets(0, 0, 0, 0)) {
+                AccountPhoneBindingScreen(
+                    state = AccountPhoneBindingUiState(stage = AccountPhoneBindingStage.ConfirmNew),
+                    onNavigateBack = { exited = true },
+                    onRetry = { retried = true },
+                    onSendCode = { _, _ -> error("No code should be sent") },
+                    onSubmit = { _, _, _ -> submitted = true },
+                    onLogin = { error("No login should be started") },
+                )
+            }
+        }) {
+            findText(R.string.account_phone_confirm_link)
+            clickText(R.string.cancel)
+            instrumentation.runOnMainSync {
+                assertTrue(exited)
+                assertFalse(retried)
+                assertFalse(submitted)
+            }
+        }
+    }
+
     @Test fun reminderSuppressionDoesNotRequestLogin() {
         var suppressed = false
         var signInRequested = false
@@ -124,16 +153,17 @@ class NeteaseSessionUiInstrumentedTest {
 
     private fun show(content: @Composable () -> Unit, check: () -> Unit) {
         // API 37 can block an instrumentation UID from opening a background task.
-        // Bring up only this target app through the authorized shell first.
-        val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
-        var activity: MainActivity? = null
+        // A plain target activity keeps application startup from replacing the fixture content.
+        val activityName = ComponentActivity::class.java.name
+        val monitor = instrumentation.addMonitor(activityName, null, false)
+        var activity: ComponentActivity? = null
         try {
             instrumentation.uiAutomation.executeShellCommand(
-                "am start -n ${instrumentation.targetContext.packageName}/${MainActivity::class.java.name}",
+                "am start -n ${instrumentation.targetContext.packageName}/$activityName",
             ).use { descriptor ->
                 ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { it.readBytes() }
             }
-            activity = monitor.waitForActivityWithTimeout(5_000) as? MainActivity
+            activity = monitor.waitForActivityWithTimeout(5_000) as? ComponentActivity
                 ?: error("The target activity did not open")
             instrumentation.runOnMainSync {
                 activity.setContent {

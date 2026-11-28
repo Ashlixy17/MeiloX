@@ -12,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -25,6 +26,8 @@ import com.ljyh.mei.source.shared.SharedOnlineRepository
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.ProviderIds
+import com.ljyh.mei.source.core.ProviderRegistry
+import com.ljyh.mei.source.script.ScriptMusicProvider
 import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
@@ -49,13 +52,34 @@ enum class OfficialNeteasePage(@StringRes val titleRes: Int) {
 }
 
 @HiltViewModel
-class OfficialSourcePageViewModel @Inject constructor(private val repository: SharedOnlineRepository, savedStateHandle: SavedStateHandle) : ViewModel() {
+class OfficialSourcePageViewModel @Inject constructor(
+    private val repository: SharedOnlineRepository,
+    private val registry: ProviderRegistry,
+    savedStateHandle: SavedStateHandle,
+) : ViewModel() {
     val providerId: String = savedStateHandle["providerId"] ?: ProviderIds.NETEASE
     suspend fun open(page: OfficialNeteasePage) = repository.screen("official-account-page", providerId).openWebPage(page.name)
+    internal fun phoneBindingSession() = repository.screen("account-phone-binding", providerId)
+
+    internal suspend fun supportsNativePhoneBinding(): Boolean {
+        registry.awaitInitialized()
+        val source = registry.provider(providerId) as? ScriptMusicProvider ?: return false
+        return source.localSession != null &&
+            "beginPhoneBinding" in source.features["security"].orEmpty() &&
+            "netease.accountCaptcha" in source.manifest.permissions.nativeSdks
+    }
 }
 
 @Composable
 fun OfficialNeteasePageScreen(page: OfficialNeteasePage, viewModel: OfficialSourcePageViewModel = hiltViewModel()) {
+    val nativePhoneBinding by produceState<Boolean?>(null, page, viewModel) {
+        value = page == OfficialNeteasePage.PhoneBinding && viewModel.providerId == ProviderIds.NETEASE &&
+            viewModel.supportsNativePhoneBinding()
+    }
+    if (nativePhoneBinding == true) {
+        AccountPhoneBindingRoute(viewModel)
+        return
+    }
     val nav = LocalNavController.current
     var attempt by remember(page) { mutableIntStateOf(0) }
     var failed by remember(page) { mutableStateOf(false) }
@@ -68,7 +92,8 @@ fun OfficialNeteasePageScreen(page: OfficialNeteasePage, viewModel: OfficialSour
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         if (awaitingLogin) { awaitingLogin = false; attempt++ }
     }
-    LaunchedEffect(page, attempt) {
+    LaunchedEffect(page, attempt, nativePhoneBinding) {
+        if (nativePhoneBinding != false) return@LaunchedEffect
         requiresLogin = false
         failed = false
         try {
