@@ -447,7 +447,7 @@ internal fun ArtistDetailHeader(
             }
             val buttonAccent = appleAccent ?: accent
             val titlePadding = Modifier.padding(horizontal = DetailPageHorizontalPadding)
-                .padding(top = 8.dp)
+                .padding(top = if (landscape) 8.dp else 12.dp)
                 .then(titleModifier)
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -486,7 +486,7 @@ internal fun ArtistDetailHeader(
                         Text(
                             text = name,
                             style = if (landscape) IosTypography.title2.copy(fontSize = 32.sp, lineHeight = 36.sp)
-                            else IosTypography.title2.copy(fontSize = 24.sp),
+                            else IosTypography.title2.copy(fontSize = 28.sp, lineHeight = 30.sp),
                             color = colors.content,
                             textAlign = TextAlign.Center,
                             maxLines = 2,
@@ -497,7 +497,7 @@ internal fun ArtistDetailHeader(
                     if (subtitle.isNotBlank()) {
                         Text(
                             text = subtitle,
-                            style = IosTypography.subheadline,
+                            style = if (landscape) IosTypography.subheadline else IosTypography.subheadline.copy(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold),
                             color = colors.secondaryContent,
                             textAlign = TextAlign.Center,
                             maxLines = 2,
@@ -508,7 +508,7 @@ internal fun ArtistDetailHeader(
                 }
 
                 Row(
-                    modifier = Modifier.padding(top = 18.dp, bottom = if (landscape) 8.dp else 16.dp),
+                    modifier = Modifier.padding(top = if (landscape) 18.dp else 16.dp, bottom = if (landscape) 8.dp else 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -711,7 +711,7 @@ fun ArtistHeaderShimmer(landscape: Boolean = false, titleModifier: Modifier = Mo
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     TextPlaceholder(
-                        Modifier.padding(top = 8.dp)
+                        Modifier.padding(top = if (landscape) 8.dp else 12.dp)
                             .then(titleModifier)
                             .width(180.dp)
                             .height(
@@ -736,7 +736,7 @@ fun ArtistHeaderShimmer(landscape: Boolean = false, titleModifier: Modifier = Mo
                         verticalPadding = if (landscape) 0.dp else 4.dp,
                     )
                     Row(
-                        Modifier.padding(top = 18.dp, bottom = if (landscape) 8.dp else 16.dp),
+                        Modifier.padding(top = if (landscape) 18.dp else 16.dp, bottom = if (landscape) 8.dp else 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(24.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -821,7 +821,7 @@ internal fun ArtistFeaturedAlbumLayout(
     val coverSize = if (landscape) artworkHeight else 88.dp
     Row(
         Modifier.fillMaxWidth().padding(horizontal = if (landscape) DetailPageHorizontalPadding else 20.dp)
-            .padding(top = if (landscape) 0.dp else 12.dp, bottom = if (landscape) 0.dp else 4.dp)
+            .padding(top = if (landscape) 0.dp else 8.dp, bottom = if (landscape) 0.dp else 8.dp)
             .then(if (landscape) Modifier else Modifier.clip(shape)
                 .background(colors.content.copy(alpha = 0.10f))
                 .border(ArtistCardStrokeWidth, ArtistCardStrokeColor, shape))

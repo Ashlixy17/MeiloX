@@ -703,7 +703,8 @@ private fun SourceArtistDetail(
             background.seedColor ?: Color.Gray, background.color, background.endColor) }
         val songSection: @Composable () -> Unit = {
             if (tracks.isNotEmpty()) {
-                SectionTitle(stringResource(R.string.artist_hot_songs), onClick = onAllSongs)
+                SectionTitle(stringResource(R.string.artist_hot_songs), onClick = onAllSongs,
+                    topPadding = if (!landscape && albums.isNotEmpty()) 12.dp else 20.dp)
                 tracks.take(10).forEachIndexed { index, track ->
                     Column(Modifier.padding(horizontal = 20.dp)) {
                         DetailTrackRow(track.toMediaMetadata(), index + 1, showArtwork = true,
@@ -719,7 +720,7 @@ private fun SourceArtistDetail(
             if (albums.isNotEmpty() || state.albumsHasMore || state.albumsError != null || state.albumsLoading) {
                 Column {
                     SectionTitle(stringResource(R.string.artist_albums), onClick = onAllAlbums,
-                        landscape = landscape, topPadding = 16.dp)
+                        landscape = landscape, topPadding = if (landscape) 16.dp else 24.dp)
                     LazyRow(contentPadding = glasmioHorizontalContentPadding(PaddingValues(horizontal = if (landscape)
                         com.ljyh.mei.constants.DetailPageHorizontalPadding else 20.dp)),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -954,7 +955,8 @@ fun SourceArtistCatalogScreen(ref: ArtistRef, albums: Boolean, viewModel: Source
                     detail = stringResource(R.string.playlist_song_count, album.trackCount),
                     onClick = { navigateSourceContent(nav, album.ref) },
                     modifier = Modifier.padding(horizontal = if (landscape) 32.dp else 20.dp),
-                    album = "", favorite = saved, showDivider = album != visibleAlbums.lastOrNull())
+                    album = "", favorite = saved, showDivider = album != visibleAlbums.lastOrNull(),
+                    prioritizeDetail = true)
             }
             state.albumsError?.let { error -> item("catalog-albums-error") {
                 GlasmioListRow(sourceErrorMessage(error), trailing = { Text(stringResource(R.string.retry)) },

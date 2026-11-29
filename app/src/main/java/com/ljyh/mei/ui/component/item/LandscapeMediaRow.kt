@@ -79,6 +79,7 @@ internal fun LandscapeMediaRow(
     trackRef: TrackRef? = null,
     copyNamesOnLongPress: Boolean = false,
     hasAlternateVersion: Boolean = false,
+    prioritizeDetail: Boolean = false,
 ) {
     val colors = LocalGlassColors.current
     if (!landscape) {
@@ -104,6 +105,7 @@ internal fun LandscapeMediaRow(
             trackRef = trackRef,
             copyNamesOnLongPress = copyNamesOnLongPress,
             hasAlternateVersion = hasAlternateVersion,
+            prioritizeDetail = prioritizeDetail,
         )
         return
     }
@@ -203,6 +205,7 @@ internal fun PortraitMediaRow(
     trackRef: TrackRef? = null,
     copyNamesOnLongPress: Boolean = false,
     hasAlternateVersion: Boolean = false,
+    prioritizeDetail: Boolean = false,
 ) {
     val colors = LocalGlassColors.current
     val alternateVersionAction = trackAlternateVersionAction(trackRef, title, hasAlternateVersion)
@@ -259,7 +262,15 @@ internal fun PortraitMediaRow(
                                 if (alternateVersionAction != null) {
                                     AlternateVersionBadge(onClick = alternateVersionAction.onBadgeClick)
                                 }
-                                if (subtitle.isNotBlank()) MediaRowName(
+                                if (prioritizeDetail && artist.isNotBlank() && detail.isNotBlank() && suffix.isNullOrBlank()) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(artist, Modifier.weight(1f, fill = false),
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                                            color = colors.secondaryContent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(" · $detail", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                                            color = colors.secondaryContent, maxLines = 1, softWrap = false)
+                                    }
+                                } else if (subtitle.isNotBlank()) MediaRowName(
                                     text = subtitle,
                                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, lineHeight = 17.sp),
                                     color = colors.secondaryContent,

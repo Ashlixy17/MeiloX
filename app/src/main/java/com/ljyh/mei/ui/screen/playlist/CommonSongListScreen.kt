@@ -238,7 +238,8 @@ fun SongListDetailScreen(
                         horizontal = horizontalHeader,
                         isLoading = isLoading,
                         allowActionScroll = adaptiveLandscape,
-                        topPadding = if (adaptiveLandscape && landscapeLayout == SongListLandscapeLayout.Split) 0.dp else 16.dp,
+                        topPadding = if (!device.isLandscape) 12.dp else if (adaptiveLandscape && landscapeLayout == SongListLandscapeLayout.Split) 0.dp else 16.dp,
+                        portrait = !device.isLandscape,
                         playlistPortrait = usePlaylistPortraitHeader && !device.isLandscape,
                     )
                 }
@@ -263,8 +264,8 @@ fun SongListDetailScreen(
                     if (horizontalHeader) 32.dp
                     else if (usePlaylistTrackStyle) { if (device.isLandscape) DetailPageHorizontalPadding else 20.dp } else 16.dp,
                 splitHeader = adaptiveLandscape && landscapeLayout == SongListLandscapeLayout.Split,
-                hero = hero,
                 heroTitleBelowCover = !horizontalHeader,
+                hero = hero,
                 onNavigateBack = if (selectionMode) onSelectionDone else onBack,
                 actionSearch = actionSearch,
                 actions = {
@@ -425,12 +426,11 @@ internal fun SongListDetailPage(
     splitHeader: Boolean,
     hero: (@Composable (Modifier) -> Unit)?,
     onNavigateBack: () -> Unit,
-    actionSearch: GlasmioHeaderSearchState? = null,
     heroTitleBelowCover: Boolean = true,
+    actionSearch: GlasmioHeaderSearchState? = null,
     actions: @Composable () -> List<GlasmioHeaderAction>,
     content: LazyListScope.() -> Unit,
 ) {
-    if (!splitHeader) {
     val titlePosition = if (heroTitleBelowCover && hero != null) {
         remember(listState, splitHeader) { MeiloXDetailTitlePosition() }
     } else null
@@ -440,6 +440,7 @@ internal fun SongListDetailPage(
     val titleProgressProvider = titleProgress?.let { progress -> { progress.value } }
     val pageModifier = titlePosition?.pageModifier ?: Modifier
     val titleModifier = titlePosition?.titleModifier ?: Modifier
+    if (!splitHeader) {
         MeiloXPinnedListPage(
             title = title,
             subtitle = subtitle,
@@ -449,9 +450,9 @@ internal fun SongListDetailPage(
             bottomPadding = bottomPadding,
             horizontalContentPadding = horizontalContentPadding,
             showsLargeTitle = false,
-            verticalArrangement = Arrangement.spacedBy(0.dp),
             modifier = pageModifier,
             collapseProgressProvider = titleProgressProvider,
+            verticalArrangement = Arrangement.spacedBy(0.dp),
             onNavigateBack = onNavigateBack,
             actionSearch = actionSearch,
             actions = actions,
@@ -473,8 +474,8 @@ internal fun SongListDetailPage(
     }
     MeiloXPinnedPage(
         title = title,
-        subtitle = subtitle,
         modifier = pageModifier,
+        subtitle = subtitle,
         backgroundColor = backgroundColor,
         backgroundBrush = backgroundBrush,
         bottomPadding = bottomPadding,
@@ -482,8 +483,8 @@ internal fun SongListDetailPage(
         actionSearch = actionSearch,
         actions = actions,
         topBarBlurProgress = topBarBlurProgress,
-    ) { padding ->
         collapseProgressProvider = titleProgressProvider,
+    ) { padding ->
         val panePadding = remember(padding, horizontalContentPadding) {
             object : PaddingValues by padding {
                 override fun calculateLeftPadding(layoutDirection: LayoutDirection) = horizontalContentPadding
