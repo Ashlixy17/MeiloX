@@ -1310,8 +1310,8 @@ private fun SourceTrackBrowseLoading() {
 @Composable
 private fun SourceBrowseScrollRequests(listState: LazyListState) {
     val nav = LocalNavController.current
-    val owner = com.ljyh.mei.ui.screen.playlist.component.LocalPlaylistLocateOwner.current
-    val entry = nav.currentBackStackEntry?.takeIf { owner == null || it.route == owner }
+    val entry = com.ljyh.mei.ui.navigation.LocalMeiRoute.current?.let(nav::backStackEntry)
+        ?: nav.currentBackStackEntry
     val scrollToTop by entry?.savedStateHandle?.getStateFlow("scrollToTop", false)?.collectAsState(initial = false)
         ?: remember { mutableStateOf(false) }
     LaunchedEffect(scrollToTop, listState) {

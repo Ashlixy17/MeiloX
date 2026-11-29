@@ -412,6 +412,44 @@ class MainNavigationInstrumentedTest {
     }
 
     @Test
+    fun closingSearchRootRestoresThePreviousTabsDetailAfterRecreation() = withNavigationPreferences {
+        openTab(Index.Settings)
+        compose.onNodeWithText(text(R.string.general_settings)).performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        val detail = compose.onNodeWithTag("MeiloXPage:${Screen.GeneralSettings.route}", useUnmergedTree = true)
+        detail.assertIsDisplayed()
+
+        compose.onNodeWithContentDescription(text(R.string.app_tab_search)).performClick()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
+        compose.onNodeWithContentDescription(text(R.string.navigation_back)).assertDoesNotExist()
+
+        compose.activityRule.scenario.recreate()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
+        compose.onNodeWithContentDescription(text(R.string.cancel)).performClick()
+        detail.assertIsDisplayed()
+    }
+
+    @Test
+    fun tappingTabsRestoresTheirDetailStacksAndReselectionReturnsToRoot() = withNavigationPreferences {
+        openTab(Index.Settings)
+        compose.onNodeWithText(text(R.string.general_settings)).performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        val detail = compose.onNodeWithTag("MeiloXPage:${Screen.GeneralSettings.route}", useUnmergedTree = true)
+        detail.assertIsDisplayed()
+        openTab(Index.Home)
+        assertDestinationChrome(Index.Home, topLevel = true)
+
+        compose.activityRule.scenario.recreate()
+        openTab(Index.Settings)
+        detail.assertIsDisplayed()
+        compose.onNodeWithContentDescription(text(R.string.app_tab_search)).assertIsDisplayed()
+
+        openTab(Index.Settings)
+        assertDestinationChrome(Index.Settings, topLevel = true)
+        detail.assertDoesNotExist()
+    }
+
+    @Test
     fun settingsTitlesFollowTheirPagesWhileBackButtonRemainsShared() = withNavigationPreferences {
         openTab(Index.Settings)
         val settingsPage = "MeiloXPage:${Screen.Setting.route}"
@@ -541,19 +579,18 @@ class MainNavigationInstrumentedTest {
         }
         compose.waitUntil(timeoutMillis = 10_000) {
             hasDescription(R.string.navigation_back) == !topLevel &&
-                hasDescription(R.string.app_tab_search) == topLevel &&
+                hasDescription(R.string.app_tab_search) &&
                 compose.onAllNodes(pageTitle).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() &&
                 (!topLevel || compose.onAllNodesWithContentDescription(avatarDescription)
                     .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty())
         }
         compose.onAllNodes(pageTitle)[0].assertIsDisplayed()
+        compose.onNodeWithContentDescription(text(R.string.app_tab_search)).assertIsDisplayed()
         if (topLevel) {
             compose.onNodeWithContentDescription(text(R.string.navigation_back)).assertDoesNotExist()
-            compose.onNodeWithContentDescription(text(R.string.app_tab_search)).assertIsDisplayed()
             compose.onNodeWithContentDescription(avatarDescription).assertIsDisplayed()
         } else {
             compose.onNodeWithContentDescription(text(R.string.navigation_back)).assertIsDisplayed()
-            compose.onNodeWithContentDescription(text(R.string.app_tab_search)).assertDoesNotExist()
         }
     }
 

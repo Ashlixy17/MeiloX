@@ -4,6 +4,7 @@ import com.ljyh.mei.ui.component.item.trackPressViewport
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.Shader
 import android.os.Build
+import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -57,11 +58,19 @@ internal class MeiloXPageHeaders {
 internal val LocalMeiloXSearchTopPadding = compositionLocalOf { 0.dp }
 private val LocalMeiloXPageHeader = staticCompositionLocalOf<MeiloXPageHeader?> { null }
 
+@Composable
+private fun pageBottomPadding(): Dp {
+    val insets = if (LocalMeiRoute.current != null) LocalPlayerAwareWindowInsets.current
+        else WindowInsets.navigationBars
+    return insets.asPaddingValues().calculateBottomPadding()
+}
+
 /** Detach full-screen dialog pages from the underlying route's navigation header and sidebar state. */
 @Composable
 fun MeiloXStandalonePageScope(content: @Composable () -> Unit) {
     CompositionLocalProvider(
         LocalMeiloXPageHeader provides null,
+        LocalMeiRoute provides null,
         LocalMeiloXSearchTopPadding provides 0.dp,
         LocalGlasmioSidebarExpanded provides false,
         content = content,
@@ -119,22 +128,24 @@ private fun registerMeiloXNavigationViewport(viewport: BottomNavigationViewport)
 internal fun MeiloXPageEntry(
     key: MeiRoute,
     headers: MeiloXPageHeaders,
+    contentKey: String? = null,
     content: @Composable () -> Unit,
 ) {
-    // Glasmio's clock publishes NavEntry.contentKey, which this app sets to the route string.
-    val header = remember(headers, key.route) { headers.entry(key.route) }
+    val headerKey = contentKey ?: key.route
+    val header = remember(headers, headerKey) { headers.entry(headerKey) }
     DisposableEffect(header) {
         header.mounted++
         onDispose { headers.unmount(header) }
     }
     CompositionLocalProvider(
         LocalMeiloXPageHeader provides header,
-        LocalPlaylistLocateOwner provides key.route,
+        LocalMeiRoute provides key.takeIf { contentKey != null },
+        LocalPlaylistLocateOwner provides headerKey,
     ) {
         Box(Modifier.fillMaxSize().testTag("MeiloXPage:${key.route}")) {
             content()
             if (!rememberDeviceInfo().isLandscape || LocalGlasmioSidebarExpanded.current) {
-                GlasmioPageTitle(key.route, Modifier.testTag("MeiloXPageTitle:${key.route}"))
+                GlasmioPageTitle(headerKey, Modifier.testTag("MeiloXPageTitle:${key.route}"))
             }
         }
     }
@@ -178,7 +189,7 @@ fun meiloxHeaderAction(
 @Composable
 fun MeiloXPinnedPage(
     title: String,
-    bottomPadding: Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+    bottomPadding: Dp = pageBottomPadding(),
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     onNavigateBack: (() -> Unit)? = null,
@@ -341,7 +352,7 @@ fun MeiloXLoadingPage(title: String, onNavigateBack: (() -> Unit)? = null) {
 @Composable
 fun MeiloXPinnedListPage(
     title: String,
-    bottomPadding: Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+    bottomPadding: Dp = pageBottomPadding(),
     horizontalContentPadding: Dp = IosPageHorizontalPadding,
     topContentPaddingAdjustment: Dp = 0.dp,
     modifier: Modifier = Modifier,
