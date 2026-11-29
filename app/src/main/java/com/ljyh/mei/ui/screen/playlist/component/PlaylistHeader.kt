@@ -104,6 +104,7 @@ fun PlaylistHeader(
     topPadding: Dp = 16.dp,
     copyTitle: Boolean = false,
     modifier: Modifier = Modifier,
+    titleModifier: Modifier = Modifier,
 ) {
     val colors = LocalGlassColors.current
     val actionHeight = if (horizontal) 54.dp else 44.dp
@@ -183,7 +184,8 @@ fun PlaylistHeader(
                         enabled = copyTitle && !isLoading,
                         modifier =
                             Modifier.padding(top = if (horizontal) 0.dp else 22.dp)
-                                .padding(horizontal = if (detailAction) 0.dp else 20.dp),
+                                .padding(horizontal = if (detailAction) 0.dp else 20.dp)
+                                .then(titleModifier),
                     ) { copyModifier, _ ->
                         Text(
                             text = if (isLoading) title.ifBlank { "MMMMMMMMMMMM" } else title,

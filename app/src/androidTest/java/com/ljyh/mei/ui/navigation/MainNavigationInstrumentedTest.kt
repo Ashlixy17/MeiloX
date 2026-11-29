@@ -11,10 +11,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -88,7 +94,9 @@ import io.github.neoruaa.glasmio.core.swipeBackExcluded
 import io.github.neoruaa.glasmio.scaffold.navigation.GlasmioNavDisplay
 import io.github.neoruaa.glasmio.scaffold.navigation.GlasmioNavHeaderMotion
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
@@ -116,6 +124,38 @@ class MainNavigationInstrumentedTest {
         PodcastsEnabledKey, DownloadsEnabledKey, CloudMusicEnabledKey, ListeningHistoryEnabledKey,
     )
     private var avatarDescription = ""
+
+    @Test
+    fun listTitleHandoffUsesBothThresholdsAndCompactOnlyStartsVisible() {
+        val showsLargeTitle = mutableStateOf(true)
+        lateinit var titleProgress: State<Float>
+        lateinit var listState: LazyListState
+        lateinit var scope: CoroutineScope
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                listState = rememberLazyListState()
+                scope = rememberCoroutineScope()
+                titleProgress = rememberMeiloXTitleCollapseState(listState, showsLargeTitle.value)
+                LazyColumn(state = listState) {
+                    item { Box(Modifier.fillMaxWidth().height(160.dp)) }
+                    items(30) { Box(Modifier.fillMaxWidth().height(56.dp)) }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val density = compose.activity.resources.displayMetrics.density
+        fun assertProgressAt(offset: Int, expected: Float) {
+            compose.runOnIdle { scope.launch { listState.scrollToItem(0, (offset * density).toInt()) } }
+            compose.runOnIdle { assertEquals(expected, titleProgress.value, .001f) }
+        }
+
+        assertProgressAt(40, 0f)
+        assertProgressAt(60, 1f)
+        assertProgressAt(40, 1f)
+        assertProgressAt(20, 0f)
+        compose.runOnIdle { showsLargeTitle.value = false }
+        compose.runOnIdle { assertEquals(1f, titleProgress.value, .001f) }
+    }
 
     @Test
     fun centerSwipesCancelAndPopOnlyPushedPages() = withNavigationPreferences {

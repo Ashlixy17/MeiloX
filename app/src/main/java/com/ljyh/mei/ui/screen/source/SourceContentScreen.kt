@@ -769,8 +769,8 @@ private fun SourceArtistDetail(
         ArtistDetailPageLayout(title = state.title, background = background, scrollState = scroll,
             coverUrl = state.artworkUrl.takeUnless { showHeaderShimmer }.orEmpty(),
             landscape = landscape, popularSongsHeightPx = popularHeightPx, onBack = nav::navigateUp,
-            header = { _ ->
-                if (showHeaderShimmer) ArtistHeaderShimmer(landscape) else ArtistDetailHeader(
+            header = { titleModifier ->
+                if (showHeaderShimmer) ArtistHeaderShimmer(landscape, titleModifier) else ArtistDetailHeader(
                     name = state.title, subtitle = subtitle, cover = state.artworkUrl, accent = accent,
                     canPlayHotSongs = tracks.isNotEmpty() && player != null,
                     isFollowed = followed == true, isFollowLoading = followLoading,
@@ -778,7 +778,8 @@ private fun SourceArtistDetail(
                     onPlayHotSongs = { if (tracks.isNotEmpty()) onPlay(tracks, 0) },
                     onFollowClick = onFollow,
                     landscape = landscape, canFollow = canFollow,
-                    artistLogo = state.artistLogo.takeIf { artist?.ref == ref })
+                    artistLogo = state.artistLogo.takeIf { artist?.ref == ref },
+                    titleModifier = titleModifier)
             }, latestRelease = latestRelease, songSection = songSection, albumSection = albumSection,
             popularSongs = popularSongs, footer = {
                 state.error?.let { error -> item("artist-error") {

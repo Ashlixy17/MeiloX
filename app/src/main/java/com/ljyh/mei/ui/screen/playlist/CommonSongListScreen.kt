@@ -56,9 +56,11 @@ import com.ljyh.mei.ui.component.shimmer.ShimmerHost
 import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.local.LocalPlayerConnection
+import com.ljyh.mei.ui.navigation.MeiloXDetailTitlePosition
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
 import com.ljyh.mei.ui.navigation.meiloxHeaderAction
+import com.ljyh.mei.ui.navigation.rememberMeiloXDetailTitleProgress
 import com.ljyh.mei.ui.screen.playlist.component.PlaylistHeader
 import com.ljyh.mei.ui.screen.playlist.component.TrackItemShimmer
 import com.ljyh.mei.ui.screen.playlist.component.playlistTrackItems
@@ -164,6 +166,7 @@ fun SongListDetailScreen(
     val detailMenuAnchor = rememberGlasmioMenuAnchorState()
     val device = rememberDeviceInfo()
     val adaptiveLandscape = device.isLandscape && landscapeLayout != SongListLandscapeLayout.Stacked
+    val horizontalHeader = adaptiveLandscape && landscapeLayout == SongListLandscapeLayout.AlbumHeader
     val bottomPadding =
         LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
     val playlistTrackTableHeader by rememberPreference(PlaylistTrackTableHeaderKey, false)
@@ -208,11 +211,12 @@ fun SongListDetailScreen(
 
     CompositionLocalProvider(LocalGroupedListBackgroundAlpha provides listBackgroundAlpha) {
         Box(Modifier.fillMaxSize()) {
-            val hero: @Composable () -> Unit = {
+            val hero: @Composable (Modifier) -> Unit = { titleModifier ->
                 val headerContent: @Composable () -> Unit = {
                     PlaylistHeader(
                         modifier = Modifier.padding(horizontal = if (!device.isLandscape && usePlaylistTrackStyle) 4.dp else 0.dp),
                         title = uiData.title,
+                        titleModifier = titleModifier,
                         copyTitle = copyTitle,
                         metadata = headerMetadata,
                         cover = uiData.cover,
@@ -231,9 +235,7 @@ fun SongListDetailScreen(
                         showSubscriptionAction = showHeaderAction,
                         onSubscribed = { onHeaderAction() },
                         detailAction = useCoverBackground,
-                        horizontal =
-                            adaptiveLandscape &&
-                                landscapeLayout == SongListLandscapeLayout.AlbumHeader,
+                        horizontal = horizontalHeader,
                         isLoading = isLoading,
                         allowActionScroll = adaptiveLandscape,
                         topPadding = if (adaptiveLandscape && landscapeLayout == SongListLandscapeLayout.Split) 0.dp else 16.dp,
@@ -258,10 +260,11 @@ fun SongListDetailScreen(
                 backgroundBrush = coverBackground.brush.takeIf { useCoverBackground },
                 bottomPadding = if (selectionMode) 84.dp else bottomPadding,
                 horizontalContentPadding =
-                    if (adaptiveLandscape && landscapeLayout == SongListLandscapeLayout.AlbumHeader) 32.dp
+                    if (horizontalHeader) 32.dp
                     else if (usePlaylistTrackStyle) { if (device.isLandscape) DetailPageHorizontalPadding else 20.dp } else 16.dp,
                 splitHeader = adaptiveLandscape && landscapeLayout == SongListLandscapeLayout.Split,
                 hero = hero,
+                heroTitleBelowCover = !horizontalHeader,
                 onNavigateBack = if (selectionMode) onSelectionDone else onBack,
                 actionSearch = actionSearch,
                 actions = {
@@ -420,13 +423,23 @@ internal fun SongListDetailPage(
     bottomPadding: Dp,
     horizontalContentPadding: Dp,
     splitHeader: Boolean,
-    hero: (@Composable () -> Unit)?,
+    hero: (@Composable (Modifier) -> Unit)?,
     onNavigateBack: () -> Unit,
     actionSearch: GlasmioHeaderSearchState? = null,
+    heroTitleBelowCover: Boolean = true,
     actions: @Composable () -> List<GlasmioHeaderAction>,
     content: LazyListScope.() -> Unit,
 ) {
     if (!splitHeader) {
+    val titlePosition = if (heroTitleBelowCover && hero != null) {
+        remember(listState, splitHeader) { MeiloXDetailTitlePosition() }
+    } else null
+    val titleProgress = titlePosition?.let {
+        rememberMeiloXDetailTitleProgress(it) { !splitHeader && listState.firstVisibleItemIndex > 0 }
+    }
+    val titleProgressProvider = titleProgress?.let { progress -> { progress.value } }
+    val pageModifier = titlePosition?.pageModifier ?: Modifier
+    val titleModifier = titlePosition?.titleModifier ?: Modifier
         MeiloXPinnedListPage(
             title = title,
             subtitle = subtitle,
@@ -437,11 +450,13 @@ internal fun SongListDetailPage(
             horizontalContentPadding = horizontalContentPadding,
             showsLargeTitle = false,
             verticalArrangement = Arrangement.spacedBy(0.dp),
+            modifier = pageModifier,
+            collapseProgressProvider = titleProgressProvider,
             onNavigateBack = onNavigateBack,
             actionSearch = actionSearch,
             actions = actions,
         ) {
-            if (hero != null) item(key = "playlist-hero") { hero() }
+            if (hero != null) item(key = "playlist-hero") { hero(titleModifier) }
             content()
         }
         return
@@ -459,6 +474,7 @@ internal fun SongListDetailPage(
     MeiloXPinnedPage(
         title = title,
         subtitle = subtitle,
+        modifier = pageModifier,
         backgroundColor = backgroundColor,
         backgroundBrush = backgroundBrush,
         bottomPadding = bottomPadding,
@@ -467,6 +483,7 @@ internal fun SongListDetailPage(
         actions = actions,
         topBarBlurProgress = topBarBlurProgress,
     ) { padding ->
+        collapseProgressProvider = titleProgressProvider,
         val panePadding = remember(padding, horizontalContentPadding) {
             object : PaddingValues by padding {
                 override fun calculateLeftPadding(layoutDirection: LayoutDirection) = horizontalContentPadding
@@ -484,7 +501,7 @@ internal fun SongListDetailPage(
                     .padding(panePadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                hero?.invoke()
+                hero?.invoke(titleModifier)
             }
             LazyColumn(
                 state = listState,

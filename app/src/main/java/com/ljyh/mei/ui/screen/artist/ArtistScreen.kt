@@ -110,7 +110,9 @@ import com.ljyh.mei.ui.component.shimmer.TextPlaceholder
 import com.ljyh.mei.ui.local.LocalColorfulPageBackgrounds
 import com.ljyh.mei.ui.local.LocalPageAppearance
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
+import com.ljyh.mei.ui.navigation.MeiloXDetailTitlePosition
 import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
+import com.ljyh.mei.ui.navigation.rememberMeiloXDetailTitleProgress
 import com.ljyh.mei.ui.theme.LocalAccentSeedColor
 import com.ljyh.mei.ui.theme.MusicTheme
 import io.github.neoruaa.glasmio.core.IosTypography
@@ -144,7 +146,7 @@ internal fun ArtistDetailPageLayout(
     landscape: Boolean,
     popularSongsHeightPx: Int,
     onBack: () -> Unit,
-    header: @Composable (PaddingValues) -> Unit,
+    header: @Composable (Modifier) -> Unit,
     latestRelease: (@Composable () -> Unit)?,
     songSection: @Composable () -> Unit,
     popularSongs: (@Composable (Dp) -> Unit)?,
@@ -153,12 +155,10 @@ internal fun ArtistDetailPageLayout(
     footer: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {},
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // The hero and the glass collapse follow the actual available page width.
-        val heroHeightPx = with(LocalDensity.current) { if (landscape) 400.dp.toPx() else maxWidth.toPx() }
-        val topBarCollapseProgress by remember(scrollState, heroHeightPx) { derivedStateOf {
-            if (scrollState.firstVisibleItemIndex > 0) 1f else
-                (scrollState.firstVisibleItemScrollOffset / (heroHeightPx * 0.6f).coerceAtLeast(1f)).coerceIn(0f, 1f)
-        } }
+        val titlePosition = remember(scrollState, landscape) { MeiloXDetailTitlePosition() }
+        val titleProgress = rememberMeiloXDetailTitleProgress(titlePosition) {
+            scrollState.firstVisibleItemIndex > 0
+        }
         val blurDistancePx = with(LocalDensity.current) { 56.dp.toPx() }
         val topBarBlurProgress by remember(scrollState, blurDistancePx) { derivedStateOf {
             if (scrollState.firstVisibleItemIndex > 0) 1f else
@@ -175,9 +175,10 @@ internal fun ArtistDetailPageLayout(
         var headerTop by remember { mutableIntStateOf(0) }
             MeiloXPinnedPage(
                 title = title,
+                modifier = titlePosition.pageModifier,
                 bottomPadding =
                     LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding(),
-                collapseProgress = topBarCollapseProgress,
+                collapseProgressProvider = { titleProgress.value },
                 topBarBlurProgress = topBarBlurProgress,
                 onNavigateBack = onBack,
                 backgroundColor = background.color,
@@ -240,9 +241,9 @@ internal fun ArtistDetailPageLayout(
                                     Modifier.onLayoutRectChanged(throttleMillis = 0, debounceMillis = 0) {
                                         headerTop = it.positionInRoot.y
                                     },
-                                ) { header(contentPadding) }
+                                ) { header(titlePosition.titleModifier) }
                             } else {
-                                header(contentPadding)
+                                header(titlePosition.titleModifier)
                             }
                         }
 
@@ -414,6 +415,7 @@ internal fun ArtistDetailHeader(
     landscape: Boolean = false,
     canFollow: Boolean = true,
     artistLogo: AppleArtistLogo? = null,
+    titleModifier: Modifier = Modifier,
 ) {
     val colors = LocalGlassColors.current
     val playHotSongsLabel = stringResource(R.string.artist_play_hot_songs)
@@ -444,7 +446,9 @@ internal fun ArtistDetailHeader(
                 Color(it or 0xFF000000.toInt())
             }
             val buttonAccent = appleAccent ?: accent
-            val titlePadding = Modifier.padding(horizontal = DetailPageHorizontalPadding).padding(top = 8.dp)
+            val titlePadding = Modifier.padding(horizontal = DetailPageHorizontalPadding)
+                .padding(top = 8.dp)
+                .then(titleModifier)
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -690,7 +694,7 @@ fun AlbumCardShimmer(artworkSize: Dp = 116.dp) {
 // ─── Header Shimmer ───────────────────────────────────────────────────────────
 
 @Composable
-fun ArtistHeaderShimmer(landscape: Boolean = false) {
+fun ArtistHeaderShimmer(landscape: Boolean = false, titleModifier: Modifier = Modifier) {
     ShimmerHost {
         ArtistHeroLayout(
             landscape = landscape,
@@ -708,6 +712,7 @@ fun ArtistHeaderShimmer(landscape: Boolean = false) {
                 ) {
                     TextPlaceholder(
                         Modifier.padding(top = 8.dp)
+                            .then(titleModifier)
                             .width(180.dp)
                             .height(
                                 if (landscape)

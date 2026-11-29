@@ -3,9 +3,7 @@ package com.ljyh.mei.ui.screen.source
 import com.ljyh.mei.ui.component.item.trackPressViewport
 import com.ljyh.mei.ui.component.home.homeArtworkBorder
 import android.graphics.RenderEffect as AndroidRenderEffect
-import android.graphics.Shader
 import android.net.Uri
-import android.os.Build
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
@@ -94,8 +92,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -131,7 +127,6 @@ import com.ljyh.mei.utils.TimeUtils.formatDuration
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.ui.GlasmioSearchBar
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
-import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderScrollEdge
 import kotlinx.coroutines.delay
 import com.ljyh.mei.constants.HomeRowHorizontalPadding
 import com.ljyh.mei.constants.HomeSectionSpacing
@@ -188,7 +183,6 @@ import com.ljyh.mei.ui.screen.playlist.component.TrackItemShimmer
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.swipeBackExcluded
 import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
-import io.github.neoruaa.glasmio.glass.createAnimatedBlurComposeRenderEffect
 import io.github.neoruaa.glasmio.glass.rememberGlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.icons.SfSymbol
@@ -198,7 +192,8 @@ import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.ui.GlasmioCard
-import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderCollapseState
+import com.ljyh.mei.ui.navigation.meiloxLargeTitleMotion
+import com.ljyh.mei.ui.navigation.rememberMeiloXTitleCollapseState
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderScrollEdgeState
 import com.ljyh.mei.ui.screen.main.home.HomeShimmer
 
@@ -283,11 +278,10 @@ fun SourceFeedScreen(
         val device = rememberDeviceInfo()
         val discoverColumns = if (device.isTablet) ((maxWidth - 20.dp) / 176.dp).toInt().coerceAtLeast(1) else 2
         val refreshing = state.providerId == selectedId && state.refreshing
-        val collapseState = rememberGlasmioHeaderCollapseState(listState)
+        val showsLargeTitle = !device.isLandscape
+        val collapseState = rememberMeiloXTitleCollapseState(listState, showsLargeTitle)
         val scrollEdgeState = rememberGlasmioHeaderScrollEdgeState(listState)
-        val collapseProvider = remember(device.isLandscape, collapseState) {
-            if (device.isLandscape) ({ 1f }) else ({ collapseState.value })
-        }
+        val collapseProvider = remember(collapseState) { { collapseState.value } }
         val scrollEdgeProvider = remember(scrollEdgeState) { { scrollEdgeState.value } }
         registerMeiloXNavigationViewport(listState)
         MeiloXPinnedPage(
@@ -327,23 +321,13 @@ fun SourceFeedScreen(
                     )),
                     verticalArrangement = Arrangement.spacedBy(if (kind == FeedKind.DISCOVER) 16.dp else HomeSectionSpacing),
                 ) {
-                    if (!device.isLandscape) item("source-feed-title") {
-                        Text(title, style = IosTypography.largeTitle, color = glassColors.content,
-                            modifier = if (kind == FeedKind.HOME) Modifier.graphicsLayer {
-                                val collapse = collapseState.value.coerceIn(0f, 1f)
-                                alpha = 1f - collapse
-                                scaleX = 1f - .04f * collapse
-                                scaleY = scaleX
-                                transformOrigin = TransformOrigin(0f, .5f)
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    val blurPx = 6.dp.toPx() * collapse
-                                    clip = blurPx >= 0.5f
-                                    renderEffect = if (blurPx >= 0.5f) {
-                                        createAnimatedBlurComposeRenderEffect(blurPx, Shader.TileMode.CLAMP, size)
-                                    } else null
-                                }
-                            }.padding(horizontal = 16.dp)
-                                else Modifier.offset(y = (-10).dp).padding(horizontal = 16.dp, vertical = 6.dp))
+                    if (showsLargeTitle) item("source-feed-title") {
+                        val titlePlacement = if (kind == FeedKind.HOME) Modifier.padding(horizontal = 16.dp)
+                            else Modifier.offset(y = (-10).dp).padding(horizontal = 16.dp, vertical = 6.dp)
+                        Text(
+                            title, style = IosTypography.largeTitle, color = glassColors.content,
+                            modifier = Modifier.meiloxLargeTitleMotion(collapseState).then(titlePlacement),
+                        )
                     }
                     if (kind == FeedKind.DISCOVER && categories.isNotEmpty()) item("source-feed-categories") {
                         LazyRow(Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded(), contentPadding = glasmioHorizontalContentPadding(PaddingValues(horizontal = 16.dp)),
@@ -933,8 +917,8 @@ fun SourceLibraryScreen(
     LaunchedEffect(query.text, ownState.nextCursor, extra?.nextCursor, combined.loading) {
         if (query.text.isNotBlank() && !combined.loading && combined.error == null && combined.hasMore) { delay(250); more() }
     }
-    val collapseDistance = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
-    val collapseState = remember(listState, collapseDistance) { derivedStateOf { if (listState.firstVisibleItemIndex > 0) 1f else (listState.firstVisibleItemScrollOffset / collapseDistance).coerceIn(0f, 1f) } }
+    val showsLargeTitle = !landscape
+    val collapseState = rememberMeiloXTitleCollapseState(listState, showsLargeTitle)
     val scrollEdgeState = rememberGlasmioHeaderScrollEdgeState(listState)
     val collapseProvider = remember(collapseState) { { collapseState.value } }
     val scrollEdgeProvider = remember(scrollEdgeState) { { scrollEdgeState.value } }
@@ -1002,8 +986,13 @@ fun SourceLibraryScreen(
                     start = if (landscape) 32.dp else 16.dp, end = if (landscape) 32.dp else 16.dp,
                     top = contentPadding.calculateTopPadding() + if (landscape) LandscapeSearchTopAdjustment else 0.dp,
                     bottom = contentPadding.calculateBottomPadding())), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                    if (!landscape) item("source-library-large-title") { Text(title, style = IosTypography.largeTitle, color = colors.content,
-                        modifier = Modifier.offset(y = (-10).dp).padding(vertical = 6.dp).padding(bottom = 12.dp)) }
+                    if (showsLargeTitle) item("source-library-large-title") {
+                        Text(
+                            title, style = IosTypography.largeTitle, color = colors.content,
+                            modifier = Modifier.meiloxLargeTitleMotion(collapseState)
+                                .offset(y = (-10).dp).padding(vertical = 6.dp).padding(bottom = 12.dp),
+                        )
+                    }
                     item("source-library-search") { GlasmioSearchBar(query = query, onQueryChange = { query = it }, active = searchActive,
                         onActiveChange = { searchActive = it }, onClose = { query = TextFieldValue(); searchActive = false },
                         placeholder = stringResource(R.string.search_bar_search), closeContentDescription = stringResource(R.string.cancel),

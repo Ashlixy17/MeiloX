@@ -541,9 +541,9 @@ class SongListRenderingTest {
                                     bottomPadding = 48.dp,
                                     horizontalContentPadding = 24.dp,
                                     splitHeader = true,
-                                    hero = {
+                                    hero = { titleModifier ->
                                         Column(Modifier.height(600.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("Playlist artwork", Modifier.testTag("PinnedHero"))
+                                            Text("Playlist artwork", titleModifier.testTag("PinnedHero"))
                                         }
                                     },
                                     onNavigateBack = {},
@@ -576,9 +576,19 @@ class SongListRenderingTest {
             val scrollState = requireNotNull(headers.entry(route.route).spec.scrollState)
             assertEquals(expected, scrollState.scrollEdgeProgress(), 0.01f)
         }
+        fun assertTitleProgress(expected: Float) = compose.runOnIdle {
+            val scrollState = requireNotNull(headers.entry(route.route).spec.scrollState)
+            assertEquals(expected, scrollState.collapseProgress(), 0.01f)
+        }
         assertBlurProgress(0f)
+        assertTitleProgress(0f)
+        trackPane.performScrollToIndex(12)
+        assertBlurProgress(1f)
+        assertTitleProgress(0f)
+        trackPane.performScrollToIndex(0)
         heroPane.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 14f) }
         assertBlurProgress(0.5f)
+        assertTitleProgress(1f)
         compose.runOnIdle { assertEquals(0, state.firstVisibleItemScrollOffset) }
         val scrolledHero = hero.fetchSemanticsNode().boundsInRoot
         assertTrue(scrolledHero.top < initialHero.top)
@@ -591,6 +601,7 @@ class SongListRenderingTest {
         assertBlurProgress(0.5f)
         heroPane.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -14f) }
         assertBlurProgress(0f)
+        assertTitleProgress(0f)
     }
 
     @Test

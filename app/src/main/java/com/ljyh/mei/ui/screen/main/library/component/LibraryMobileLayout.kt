@@ -4,7 +4,7 @@ import com.ljyh.mei.ui.component.item.trackPressViewport
 import io.github.neoruaa.glasmio.scaffold.glasmioHorizontalEdgeToEdge
 import io.github.neoruaa.glasmio.scaffold.glasmioHorizontalContentPadding
 import com.ljyh.mei.ui.component.playlist.songListDividerColor
-import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderScrollEdge
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderScrollEdgeState
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -41,7 +41,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,7 +52,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -93,6 +91,8 @@ import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import com.ljyh.mei.ui.component.item.GroupedSongRow
 import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
+import com.ljyh.mei.ui.navigation.meiloxLargeTitleMotion
+import com.ljyh.mei.ui.navigation.rememberMeiloXTitleCollapseState
 import com.ljyh.mei.ui.navigation.registerMeiloXNavigationViewport
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
@@ -260,13 +260,9 @@ fun LibraryMobileLayout(
     LaunchedEffect(historyViewModel) {
         historyViewModel?.refresh()
     }
-    val collapseDistance = with(LocalDensity.current) { 56.dp.toPx() }
-    val collapseProgress by remember(listState) {
-        derivedStateOf {
-            if (listState.firstVisibleItemIndex > 0) 1f
-            else (listState.firstVisibleItemScrollOffset / collapseDistance).coerceIn(0f, 1f)
-        }
-    }
+    val showsLargeTitle = !isLandscape
+    val collapseState = rememberMeiloXTitleCollapseState(listState, showsLargeTitle)
+    val scrollEdgeState = rememberGlasmioHeaderScrollEdgeState(listState)
     val title = stringResource(if (isCategoryPage) selectedPage.titleRes else R.string.app_tab_library)
     val likedTitle = stringResource(R.string.app_tab_library_songs)
     val usesGroupedLazyRows = selectedPage == LibraryPage.Cloud ||
@@ -329,8 +325,8 @@ fun LibraryMobileLayout(
     MeiloXPinnedPage(
         title = title,
         bottomPadding = insets.calculateBottomPadding(),
-        collapseProgress = collapseProgress,
-        topBarBlurProgress = rememberGlasmioHeaderScrollEdge(listState),
+        collapseProgressProvider = remember(collapseState) { { collapseState.value } },
+        topBarBlurProgressProvider = remember(scrollEdgeState) { { scrollEdgeState.value } },
         onNavigateBack = if (isNavigationTab) null else ({ navController.navigateUp() }),
         actions = { listOfNotNull(sourceAction?.invoke(), if (isNavigationTab) globalProfileHeaderAction() else null) },
     ) { contentPadding ->
@@ -361,12 +357,12 @@ fun LibraryMobileLayout(
                     )),
                     verticalArrangement = if (usesGroupedLazyRows || catalogRows) Arrangement.spacedBy(0.dp) else Arrangement.spacedBy(12.dp),
                 ) {
-                    if (!isLandscape) item(key = "ios-large-title:$title") {
+                    if (showsLargeTitle) item(key = "ios-large-title:$title") {
                         Text(
                             title,
                             style = IosTypography.largeTitle,
                             color = LocalGlassColors.current.content,
-                            modifier = Modifier
+                            modifier = Modifier.meiloxLargeTitleMotion(collapseState)
                                 .offset(y = (-10).dp)
                                 .padding(vertical = 6.dp)
                                 .padding(bottom = pageSpacing),
