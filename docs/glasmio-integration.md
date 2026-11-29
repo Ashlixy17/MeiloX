@@ -21,10 +21,10 @@ page when its root closes. Tab switches and sibling library categories fade.
 Reselecting the active tab in the bottom or top bar returns to its root.
 This integration requires Glasmio source at `7a2ef85` or a later compatible revision.
 
-Portrait detail pages keep the bottom tab bar. Search screens, pages with a
-comment or conversation composer, and details showing a floating locate button
-use their own bottom controls. Page content reserves space for the controls it
-presents.
+Portrait detail pages keep the bottom tab bar. The temporary playlist locate
+button floats above the MiniPlayer without displacing the navigation. Search
+screens and pages with a comment or conversation composer use their own bottom
+controls. Page content reserves space for the controls it presents.
 
 Landscape navigation uses `GlasmioTabBar` in the measured shared top-bar slot.
 `GlasmioAdaptiveNavigationScaffold` owns the top-tabs/sidebar transition and
@@ -49,8 +49,7 @@ underneath. Page titles return when the sidebar replaces the top tabs.
 `MeiloXNavigationScrollState` adapts Glasmio's scroll-away driver to the app's real
 list and grid viewports. Each mounted route publishes its viewport through its
 existing page header. The root retains one compact history across route changes.
-Secondary pages and the player cannot drive that history; the MiniPlayer can
-restore its regular layout while the navigation fades in its previous shape.
+The active page can drive that history while bottom navigation is visible.
 
 The driver requires 96 dp of scroll range and 64 dp of consumed movement. Its
 independent hint reaches a five-percent shrink. The navigation target uses damping

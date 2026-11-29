@@ -829,10 +829,7 @@ class MainActivity : ComponentActivity() {
 
 
                     val currentNavigationItems = rememberUpdatedState(navigationItems)
-                    val showsPlaylistLocator = currentEntry?.let {
-                        !it.isTabRoot && playlistLocateHost.registrationFor(it.contentKey)?.shouldShow == true
-                    } == true
-                    val shouldAllowNavigationBar = allowsBottomNavigation(currentRoute) && !showsPlaylistLocator
+                    val shouldAllowNavigationBar = allowsBottomNavigation(currentRoute)
                     val showsBottomNavigation = shouldAllowNavigationBar && !isLandscape &&
                         selectionToolbar.content.value == null
                     SideEffect { navigationScrollAllowed.value = showsBottomNavigation }
@@ -1448,8 +1445,6 @@ class MainActivity : ComponentActivity() {
                                                 val currentWindowInsets = windowsInsetsState.value
                                                 val entryWindowInsets = if (LocalGlasmioHorizontalSafeAreaEnabled.current) currentWindowInsets
                                                     else currentWindowInsets.only(WindowInsetsSides.Vertical)
-                                                val hasBottomControl = !meiRoute.isTabRoot &&
-                                                    playlistLocateHost.registrationFor(meiRoute.contentKey)?.shouldShow == true
                                                 val entryTopAppBarScrollBehavior = rememberGlasmioAppBarScrollBehavior(
                                                     canScroll = {
                                                         !meiRoute.route.startsWith("search_result/") &&
@@ -1471,7 +1466,6 @@ class MainActivity : ComponentActivity() {
                                                     meiRoute.route,
                                                     currentBottomInset,
                                                     currentNavBottomMargin,
-                                                    hasBottomControl,
                                                     currentNavBarExpanded,
                                                     currentPlayerDismissed,
                                                     entryWindowInsets,
@@ -1480,7 +1474,6 @@ class MainActivity : ComponentActivity() {
                                                     playerAwareWindowInsetsForRoute(
                                                         route = meiRoute.route,
                                                         isLandscape = currentIsLandscape,
-                                                        hasBottomControl = hasBottomControl,
                                                         navigationBarVisible = currentNavBarExpanded,
                                                         playerDismissed = currentPlayerDismissed,
                                                         windowsInsets = entryWindowInsets,
@@ -2134,7 +2127,6 @@ private fun AnimatedBottomNavigationRow(
 
 private fun playerAwareWindowInsetsForRoute(
     route: String,
-    hasBottomControl: Boolean,
     isLandscape: Boolean,
     navigationBarVisible: Boolean,
     playerDismissed: Boolean,
@@ -2142,7 +2134,7 @@ private fun playerAwareWindowInsetsForRoute(
     bottomInset: Dp,
     navigationBottomMargin: Dp,
 ): WindowInsets {
-    val allowsNavigationBar = (allowsBottomNavigation(route) && !hasBottomControl) || route == Screen.Search.route
+    val allowsNavigationBar = allowsBottomNavigation(route) || route == Screen.Search.route
     var bottom = if (allowsNavigationBar || !playerDismissed) navigationBottomMargin else bottomInset
     if (!isLandscape && allowsNavigationBar && (navigationBarVisible || route == Screen.Setting.route)) {
         bottom += NavigationBarHeight - NavigationBarBottomMargin
