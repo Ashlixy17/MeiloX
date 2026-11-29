@@ -75,7 +75,7 @@ internal fun LandscapeMediaRow(
     isCurrentTrack: Boolean = false,
     showPressIndication: Boolean = false,
     fullWidthTrackPress: Boolean = false,
-    menuAnchorState: GlasmioMenuAnchorState? = null,
+    menuAnchorState: TrackMenuAnchorState? = null,
     trackRef: TrackRef? = null,
     copyNamesOnLongPress: Boolean = false,
     hasAlternateVersion: Boolean = false,
@@ -201,7 +201,7 @@ internal fun PortraitMediaRow(
     isCurrentTrack: Boolean = false,
     showPressIndication: Boolean = false,
     fullWidthTrackPress: Boolean = false,
-    menuAnchorState: GlasmioMenuAnchorState? = null,
+    menuAnchorState: TrackMenuAnchorState? = null,
     trackRef: TrackRef? = null,
     copyNamesOnLongPress: Boolean = false,
     hasAlternateVersion: Boolean = false,
@@ -352,7 +352,7 @@ internal fun MediaRowName(
 private fun MediaRowMenuButton(
     offset: Modifier,
     iconSize: Dp,
-    menuAnchorState: GlasmioMenuAnchorState?,
+    menuAnchorState: TrackMenuAnchorState?,
     onMore: (Rect) -> Unit,
 ) {
     TrackMenuTrigger(menuAnchorState, onMore) { trigger, openMenu ->

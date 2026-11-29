@@ -1,5 +1,7 @@
 package com.ljyh.mei.ui.screen.source
 
+import com.ljyh.mei.ui.component.item.TrackMenuAnchorState
+import com.ljyh.mei.ui.component.item.rememberTrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.trackPressViewport
 import com.ljyh.mei.ui.component.home.homeArtworkBorder
 import android.graphics.RenderEffect as AndroidRenderEffect
@@ -182,8 +184,6 @@ import com.ljyh.mei.ui.screen.search.libraryProviders
 import com.ljyh.mei.ui.screen.playlist.component.TrackItemShimmer
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.swipeBackExcluded
-import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
-import io.github.neoruaa.glasmio.glass.rememberGlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.scaffold.GlasmioPullToRefreshBox
@@ -217,7 +217,7 @@ fun SourceFeedScreen(
     val providers by viewModel.providers.collectAsState()
     var categoryId by rememberSaveable(kind, selectedId) { mutableStateOf(initialCategory) }
     val selection = remember(selectedId) { mutableStateOf<Pair<Track, Rect>?>(null) }
-    val trackMenuAnchor = rememberGlasmioMenuAnchorState()
+    val trackMenuAnchor = rememberTrackMenuAnchorState()
     val listState = rememberSaveable(kind, selectedId, categoryId, saver = LazyListState.Saver) { LazyListState() }
     val nav = LocalNavController.current
     val bottom = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
@@ -390,7 +390,7 @@ internal fun SourceFeedSectionContent(
     onAction: (SourceFeedCard) -> Unit = {},
     loadingCard: String? = null,
     homeTrackRows: Boolean = false,
-    menuAnchorState: GlasmioMenuAnchorState? = null,
+    menuAnchorState: TrackMenuAnchorState? = null,
     availableWidth: Dp = Dp.Unspecified,
 ) {
     val device = rememberDeviceInfo()
@@ -564,7 +564,7 @@ private fun LazyListScope.sourceDiscoverItems(
     sections: List<SourceFeedSection>, columns: Int, featured: Boolean,
     onOpen: (ContentRef) -> Unit, onPlay: (List<Track>, Int) -> Unit, onMore: (Track, Rect) -> Unit,
     onAction: (SourceFeedCard) -> Unit, loadingCard: String?,
-    menuAnchorState: GlasmioMenuAnchorState,
+    menuAnchorState: TrackMenuAnchorState,
 ) {
     sections.forEachIndexed { sectionIndex, section ->
         if (section.cards.isNotEmpty()) {
@@ -730,7 +730,7 @@ fun SourceLibraryScreen(
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var searchActive by rememberSaveable { mutableStateOf(false) }
     val selection = remember(selectedId, collection) { mutableStateOf<Pair<Track, Rect>?>(null) }
-    val trackMenuAnchor = rememberGlasmioMenuAnchorState()
+    val trackMenuAnchor = rememberTrackMenuAnchorState()
     val focus = LocalFocusManager.current
     val play = rememberSourceQueuePlayer("source-library:$selectedId:${collection.name}", libraryCollectionTitle(collection),
         viewModel = viewModel, queueRequest = SourceContentRequest.Library(collection, selectedId))

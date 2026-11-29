@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.screen.artist
 
+import com.ljyh.mei.ui.component.item.TrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.trackPressViewport
 import com.ljyh.mei.ui.component.home.homeArtworkBorder
 import com.ljyh.mei.ui.component.item.FixedCardCaption
@@ -121,7 +122,6 @@ import io.github.neoruaa.glasmio.scaffold.glasmioHorizontalEdgeToEdge
 import io.github.neoruaa.glasmio.scaffold.glasmioHorizontalContentPadding
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.defaultGlassColors
-import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.icons.SfSymbol
@@ -862,7 +862,7 @@ internal fun ArtistPopularSongs(
     onClick: (Int) -> Unit,
     onMore: (MediaMetadata, Rect) -> Unit,
     onHeightChanged: (Int) -> Unit,
-    menuAnchorState: GlasmioMenuAnchorState? = null,
+    menuAnchorState: TrackMenuAnchorState? = null,
 ) {
     val spacing = homeCardSpacing(true)
     val columnWidth = minOf(

@@ -39,6 +39,8 @@ import com.ljyh.mei.ui.component.playlist.AddToPlaylistSheet
 import com.ljyh.mei.ui.component.playlist.CreatePlaylistSheet
 import com.ljyh.mei.ui.component.playlist.rememberFavoriteTrackIds
 import com.ljyh.mei.ui.component.sheet.rememberMeiloXSheetDismissal
+import com.ljyh.mei.ui.component.item.TrackMenuAnchorState
+import com.ljyh.mei.ui.component.item.rememberTrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.GroupedSongRow
 import com.ljyh.mei.ui.component.item.LandscapeMediaRow
 import com.ljyh.mei.utils.color.ColorExtractionUtils
@@ -94,7 +96,6 @@ import com.ljyh.mei.utils.rememberPreference
 import io.github.neoruaa.glasmio.core.swipeBackExcluded
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.rememberGlasmioMenuAnchorState
-import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
 import com.ljyh.mei.ui.component.item.TrackMenuTrigger
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderAction
@@ -156,7 +157,7 @@ internal fun LazyListScope.sourceContentItems(
     onMore: (Track, Rect) -> Unit,
     keyPrefix: String = "source",
     firstItemTopPadding: Dp = 10.dp,
-    menuAnchorState: GlasmioMenuAnchorState,
+    menuAnchorState: TrackMenuAnchorState,
     subtitle: @Composable (SourceItem) -> String = { sourceItemSubtitle(it) },
 ) {
     val tracks = items.filterIsInstance<SourceItem.TrackItem>().map { it.track }
@@ -243,7 +244,7 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
     val contentRevision by viewModel.contentRevision.collectAsState()
     val nav = LocalNavController.current
     var menu by remember(ref) { mutableStateOf<Pair<Track, Rect>?>(null) }
-    val trackMenuAnchor = rememberGlasmioMenuAnchorState()
+    val trackMenuAnchor = rememberTrackMenuAnchorState()
     val savedResetRevision = contentRevision.takeUnless { ref is ArtistRef }
     var saved by remember(ref, state.providerVersion, state.accountRevision, savedResetRevision) { mutableStateOf<Boolean?>(null) }
     var savedLoading by remember(ref, state.providerVersion, state.accountRevision, contentRevision) { mutableStateOf(false) }
@@ -672,7 +673,7 @@ private fun SourceArtistDetail(
     onFollow: () -> Unit,
     onPlay: (List<Track>, Int) -> Unit,
     onMore: (Track, Rect) -> Unit,
-    menuAnchorState: GlasmioMenuAnchorState,
+    menuAnchorState: TrackMenuAnchorState,
 ) {
     val nav = LocalNavController.current
     val player = LocalPlayerConnection.current
@@ -856,7 +857,7 @@ fun SourceArtistCatalogScreen(ref: ArtistRef, albums: Boolean, viewModel: Source
     var query by rememberSaveable(ref, albums, stateSaver = androidx.compose.ui.text.input.TextFieldValue.Saver) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue()) }
     var searchActive by remember(ref, albums) { mutableStateOf(false) }
     var menu by remember(ref) { mutableStateOf<Pair<Track, Rect>?>(null) }
-    val trackMenuAnchor = rememberGlasmioMenuAnchorState()
+    val trackMenuAnchor = rememberTrackMenuAnchorState()
     val tracks = state.items.filterIsInstance<SourceItem.TrackItem>().map { it.track }
     val records = state.sections.flatMap { it.items }.filterIsInstance<SourceItem.AlbumItem>().map { it.album }
     val visibleTracks = remember(tracks, query.text) { sourceDetailMatches(tracks, query.text) }

@@ -1,5 +1,7 @@
 package com.ljyh.mei.ui.screen.main.library.component
 
+import com.ljyh.mei.ui.component.item.TrackMenuAnchorState
+import com.ljyh.mei.ui.component.item.rememberTrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.trackPressViewport
 import io.github.neoruaa.glasmio.scaffold.glasmioHorizontalEdgeToEdge
 import io.github.neoruaa.glasmio.scaffold.glasmioHorizontalContentPadding
@@ -98,8 +100,6 @@ import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.LocalGroupedListBackgroundAlpha
 import io.github.neoruaa.glasmio.core.LocalGroupedListIconColor
-import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
-import io.github.neoruaa.glasmio.glass.rememberGlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.icons.SfSymbol
 import com.ljyh.mei.ui.local.LocalNavController
@@ -269,7 +269,7 @@ fun LibraryMobileLayout(
         selectedPage == LibraryPage.History
     val pageSpacing = if (usesGroupedLazyRows || catalogRows) 12.dp else 0.dp
     var currentOverlay by remember { mutableStateOf<OverlayState>(OverlayState.None) }
-    val songMenuAnchor = rememberGlasmioMenuAnchorState()
+    val songMenuAnchor = rememberTrackMenuAnchorState()
     var searchQuery by rememberSaveable(stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue())
     }
@@ -455,7 +455,7 @@ fun LibraryMobileLayout(
                                             playLikedSongs(song.id)
                                         },
                                         onMoreClick = {
-                                            currentOverlay = OverlayState.TrackActionMenu(song, it, songMenuAnchor)
+                                            currentOverlay = OverlayState.TrackActionMenu(song, it, songMenuAnchor.sourceFor(it))
                                         },
                                     )
                                 }
@@ -713,7 +713,7 @@ private fun LibrarySongRow(
     song: MediaMetadata,
     onClick: () -> Unit,
     onMoreClick: (Rect) -> Unit,
-    menuAnchorState: GlasmioMenuAnchorState,
+    menuAnchorState: TrackMenuAnchorState,
     showDivider: Boolean = true,
 ) {
     LandscapeMediaRow(
