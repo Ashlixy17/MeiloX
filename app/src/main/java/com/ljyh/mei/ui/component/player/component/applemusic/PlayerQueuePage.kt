@@ -1963,7 +1963,7 @@ internal fun QueueSongRow(
                         SfIcon(
                             "line.3.horizontal",
                             stringResource(R.string.queue_reorder),
-                            tint = Color.White.copy(alpha = 0.3f),
+                            tint = QueueTrailingIconColor,
                             size = 24.dp,
                         )
                     }
@@ -2322,6 +2322,8 @@ private fun QueueModeIntroduction(symbol: String, title: String, description: St
     }
 }
 
+private val QueueTrailingIconColor = Color.White.copy(alpha = 0.3f)
+
 @Composable
 private fun QueueCollectionMenu(tracks: List<TrackRef>, queueTitle: String?) {
     val viewModel: PlayerViewModel = hiltViewModel()
@@ -2349,10 +2351,16 @@ private fun QueueCollectionMenu(tracks: List<TrackRef>, queueTitle: String?) {
         keepAnchorVisible = true,
         anchor = { open ->
             Box(
-                Modifier.size(34.dp).clickable(enabled = !busy, role = Role.Button, onClick = open),
+                Modifier.size(34.dp).clickable(
+                    interactionSource = null,
+                    indication = null,
+                    enabled = !busy,
+                    role = Role.Button,
+                    onClick = open,
+                ),
                 contentAlignment = Alignment.Center,
             ) {
-                SfIcon("ellipsis", stringResource(R.string.queue_actions), tint = Color.White, size = 18.dp)
+                SfIcon("ellipsis", stringResource(R.string.queue_actions), tint = QueueTrailingIconColor, size = 18.dp)
             }
         },
     ) { backdrop, close ->
