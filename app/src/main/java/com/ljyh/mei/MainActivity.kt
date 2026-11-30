@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Row
@@ -57,7 +58,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -147,6 +147,7 @@ import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationScaffold
 import io.github.neoruaa.glasmio.scaffold.GlasmioAdaptiveNavigationScaffold
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationLayout
 import io.github.neoruaa.glasmio.scaffold.glasmioAdaptiveContent
+import io.github.neoruaa.glasmio.scaffold.glasmioHorizontalContentPadding
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioAdaptiveNavigationState
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationOperation
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationPhase
@@ -280,7 +281,6 @@ import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlasmioHorizontalSafeAreaEnabled
-import io.github.neoruaa.glasmio.core.glasmioSafeDrawing
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.core.defaultGlassColors
 import io.github.neoruaa.glasmio.icons.SfIcon
@@ -1705,8 +1705,7 @@ class MainActivity : ComponentActivity() {
                                                         onDismiss = clearSearchInput,
                                                         modifier = Modifier
                                                             .fillMaxSize()
-                                                            .glasmioAdaptiveContent()
-                                                            .windowInsetsPadding(WindowInsets.glasmioSafeDrawing.only(WindowInsetsSides.Horizontal))
+                                                            .padding(glasmioHorizontalContentPadding())
                                                             .padding(top = windowsInsets.asPaddingValues().calculateTopPadding() + if (landscapeTopSearchOverlay) com.ljyh.mei.constants.LandscapeSearchTopPadding + 56.dp else 0.dp)
                                                             .padding(searchResultsBottomPadding),
                                                     )
@@ -1736,9 +1735,9 @@ class MainActivity : ComponentActivity() {
                                     autoFocus = focusSearchOnEntry,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .glasmioAdaptiveContent()
-                                        .windowInsetsPadding(WindowInsets.glasmioSafeDrawing.only(WindowInsetsSides.Horizontal))
-                                        .padding(horizontal = bottomNavigationHorizontalMargin)
+                                        .padding(glasmioHorizontalContentPadding(
+                                            PaddingValues(horizontal = bottomNavigationHorizontalMargin),
+                                        ))
                                         .then(if (isLandscape) Modifier
                                             .padding(windowsInsets.only(WindowInsetsSides.Top).asPaddingValues())
                                             .padding(top = com.ljyh.mei.constants.LandscapeSearchTopPadding)
