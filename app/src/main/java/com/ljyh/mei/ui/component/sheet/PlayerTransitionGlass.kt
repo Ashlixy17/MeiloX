@@ -36,7 +36,6 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.ui.component.player.LocalMiniPlayerAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlassPressHighlight
-import io.github.neoruaa.glasmio.glass.clipGlassShape
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.GlassColorSpaceShaderFunctions
 import io.github.neoruaa.glasmio.core.defaultGlassColors
@@ -147,7 +146,6 @@ half4 main(float2 p) {
         source: Rect,
         sourceLayoutSize: Size = source.size,
         bounds: Rect,
-        radius: Float,
         shape: Shape,
         isDark: Boolean,
         outlinePath: Path? = null,
@@ -181,7 +179,7 @@ half4 main(float2 p) {
             val transfer = checkNotNull(blender)
             transfer.shader.setFloatUniform("glowGain", gain)
             paint.xfermode = transfer.shader
-            clipGlassShape(bounds, radius, shape, path) {
+            clipPath(path) {
                 drawContext.canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint)
             }
         } else {
@@ -195,7 +193,7 @@ half4 main(float2 p) {
                 .asComposeRenderEffect()
             pressResult.record(this, layoutDirection, bufferSize) { drawLayer(pressSource) }
             clipPath(path, ClipOp.Difference) { drawLayer(pressSource) }
-            clipGlassShape(bounds, radius, shape, path) { drawLayer(pressResult) }
+            clipPath(path) { drawLayer(pressResult) }
         }
     }
 
@@ -303,7 +301,6 @@ internal fun PlayerTransitionGlass(
                 source = source,
                 sourceLayoutSize = sourceSize,
                 bounds = bounds,
-                radius = radius,
                 shape = shape,
                 isDark = colors.isDark,
                 outlinePath = outline,

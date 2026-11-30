@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -99,7 +100,6 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.capsule.Continuity
 import com.kyant.capsule.continuities.G1Continuity
 import io.github.neoruaa.glasmio.glass.GlassPressHighlight
-import io.github.neoruaa.glasmio.glass.clipGlassShape
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import com.ljyh.mei.ui.component.player.AutoMixIncomingArtwork
 import com.ljyh.mei.ui.component.player.LocalMiniPlayerAppearance
@@ -711,7 +711,7 @@ private fun Modifier.clipPlayerRecordingHost(
                 val bounds = layers.containerBounds
                     .translate(-origin.value)
                 val radius = layers.containerCornerRadius(expandedCornerRadius)
-                // The visible shell keeps its continuous corners in the tiled Canvas.
+                // The visible shell keeps its continuous corners in its draw clip.
                 // A native rounded outline avoids a full-screen path mask while keeping
                 // hidden controls from intercepting touches in the exposed page corners.
                 shape = object : Shape {
@@ -745,7 +745,7 @@ private fun Modifier.clipPlayerBackground(
     translateContent: Boolean = true,
 ): Modifier = graphicsLayer {
     // Bound the full-screen background layer to the visible shell during motion.
-    // The tiled draw clip below keeps the exact corners without a full-screen path mask.
+    // The draw clip below applies the exact continuous outline.
     val offset = if (translateContent) layers.backgroundOffset else Offset.Zero
     translationX = offset.x
     translationY = offset.y
@@ -766,12 +766,11 @@ private fun Modifier.clipPlayerBackground(
         val bounds = layers.containerBounds
             .translate(-layers.hostBounds.topLeft - offset)
         val radius = layers.containerCornerRadius(expandedCornerRadius)
-        val shape = ContinuousRoundedRectangle(radius.toDp())
         val outline = PlayerHitShape(bounds, radius).createOutline(size, layoutDirection, this)
         val path = (outline as? Outline.Generic)?.path
         onDrawWithContent {
             if (path != null) {
-                clipGlassShape(bounds, radius, shape, path) { this@onDrawWithContent.drawContent() }
+                clipPath(path) { this@onDrawWithContent.drawContent() }
             }
         }
     }
@@ -926,8 +925,6 @@ fun BottomSheet(
                 val bounds = globalBounds.translate(-layers.hostBounds.topLeft)
                 // This snapshot contains inset controls, not the visible shell. The shell
                 // and mesh background retain their continuous corner clip separately.
-                // Replaying the text/icon display lists in seven corner tiles multiplies
-                // command preparation even when a tile contains no visible controls.
                 clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
                     val miniAlpha = playerMiniContentAlpha(p)
                     if (miniAlpha > 0f && layers.miniContent.size.width > 0) {
@@ -1063,9 +1060,7 @@ internal fun PlayerSheetArtworkOverlay(layers: PlayerSheetLayers) {
                         shape = ContinuousRoundedRectangle(radius.toDp(), continuity = continuity)
                         clip = true
                     } else {
-                        // Use an analytic hardware outline for the elevation shadow; exact G2
-                        // continuous corners are clipped via corner-bounded tiles below without
-                        // per-frame 1056x1056 SW path mask texture uploads.
+                        // Keep the analytic elevation shadow separate from the continuous image clip.
                         shape = RoundedCornerShape(radius.toDp())
                         clip = false
                     }
@@ -1092,8 +1087,8 @@ internal fun PlayerSheetArtworkOverlay(layers: PlayerSheetLayers) {
                     val targetRadius = layers.artworkCornerRadius().toPx() * target.width / logicalTargetWidth
                     val radius = (mix(sourceRadius, targetRadius, progress) /
                         visualScaleX.coerceAtLeast(0.001f)).coerceAtLeast(0f)
-                    val shape = clipCache.resolve(size, radius, layoutDirection, this)
-                    clipGlassShape(Rect(Offset.Zero, size), radius, shape, clipCache.path) {
+                    val path = clipCache.resolve(size, radius, layoutDirection, this)
+                    clipPath(path) {
                         drawRect(layers.artworkBackgroundColor)
                         this@drawWithContent.drawContent()
                     }
@@ -1111,21 +1106,19 @@ internal fun PlayerSheetArtworkOverlay(layers: PlayerSheetLayers) {
 }
 
 private class PlayerArtworkClipCache {
-    val path = Path()
+    private val path = Path()
     private var size = Size.Unspecified
     private var radius = Float.NaN
     private var direction: LayoutDirection? = null
-    private var shape: ContinuousRoundedRectangle? = null
 
     fun resolve(
         targetSize: Size,
         targetRadius: Float,
         layoutDirection: LayoutDirection,
         density: Density,
-    ): ContinuousRoundedRectangle {
-        val cached = shape
-        if (cached != null && size == targetSize && radius == targetRadius && direction == layoutDirection) {
-            return cached
+    ): Path {
+        if (size == targetSize && radius == targetRadius && direction == layoutDirection) {
+            return path
         }
         val next = ContinuousRoundedRectangle(with(density) { targetRadius.toDp() })
         path.rewind()
@@ -1137,8 +1130,7 @@ private class PlayerArtworkClipCache {
         size = targetSize
         radius = targetRadius
         direction = layoutDirection
-        shape = next
-        return next
+        return path
     }
 }
 

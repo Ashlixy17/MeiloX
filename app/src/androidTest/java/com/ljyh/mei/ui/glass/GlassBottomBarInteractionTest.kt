@@ -19,7 +19,7 @@ import io.github.neoruaa.glasmio.glass.LiquidMenuMorphMotion
 import io.github.neoruaa.glasmio.glass.LocalBottomControlContact
 import io.github.neoruaa.glasmio.glass.NavigationDropShadowRenderer
 import io.github.neoruaa.glasmio.glass.NavigationInnerShadowRenderer
-import io.github.neoruaa.glasmio.glass.clipGlassShape
+import androidx.compose.ui.graphics.drawscope.clipPath
 import io.github.neoruaa.glasmio.glass.drawNavigationGlassMaterial
 import io.github.neoruaa.glasmio.glass.expandedLiquidMenuShadowHole
 import io.github.neoruaa.glasmio.glass.liquidContactShape
@@ -1217,7 +1217,6 @@ class GlassBottomBarInteractionTest {
                     highlight = GlassPressHighlight(1f, position.value),
                     source = Rect(12.dp.toPx(), 60.dp.toPx(), 252.dp.toPx(), 108.dp.toPx()),
                     bounds = Rect(Offset.Zero, size),
-                    radius = 32.dp.toPx(),
                     shape = ContinuousRoundedRectangle(32.dp),
                     isDark = false,
                 ) { drawRect(backing) }
@@ -1376,7 +1375,6 @@ class GlassBottomBarInteractionTest {
                         source = source,
                         sourceLayoutSize = nominal,
                         bounds = source,
-                        radius = visual.height / 2f,
                         shape = ContinuousRoundedRectangle((visual.height / 2f).toDp()),
                         isDark = isDark,
                     ) { drawRect(backing) }
@@ -2712,8 +2710,8 @@ class GlassBottomBarInteractionTest {
                                     translate(bounds.topLeft)
                                 }
                                 // A uniform gray sample is unchanged by saturation and blur.
-                                // Keep the former saveLayer/tint/shadow order inside every tile.
-                                clipGlassShape(bounds, radius, shape, path) {
+                                // Keep the former saveLayer/tint/shadow order inside the contour.
+                                clipPath(path) {
                                     val canvas = drawContext.canvas
                                     canvas.saveLayer(bounds, materialPaint)
                                     try {

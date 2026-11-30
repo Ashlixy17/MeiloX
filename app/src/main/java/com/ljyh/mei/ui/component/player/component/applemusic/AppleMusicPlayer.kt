@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
-import io.github.neoruaa.glasmio.glass.clipGlassShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -61,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.Image
 import com.ljyh.mei.ui.component.player.LocalPlayerArtwork
@@ -892,11 +892,10 @@ internal fun Modifier.playerArtworkAppearance(
 ): Modifier {
     var cachedShadowHalfPx = Int.MIN_VALUE
     var cachedShadowShape: Shape = RectangleShape
-    val clipPath = Path()
+    val artworkOutline = Path()
     var cachedClipHalfPx = Int.MIN_VALUE
     var cachedClipSize = Size.Unspecified
     var cachedClipDirection: LayoutDirection? = null
-    var cachedClipShape: ContinuousRoundedRectangle? = null
     return graphicsLayer {
         val current = frame()
         val scale = (current.bounds.width / size.width.coerceAtLeast(1f)).coerceAtLeast(0.001f)
@@ -916,30 +915,23 @@ internal fun Modifier.playerArtworkAppearance(
         val scale = (current.bounds.width / size.width.coerceAtLeast(1f)).coerceAtLeast(0.001f)
         val cornerPx = (current.cornerRadius / scale).coerceAtLeast(0f)
         val halfPx = (cornerPx * 2f).roundToInt()
-        val radius = halfPx * 0.5f
-        val shape = if (cachedClipShape != null &&
-            cachedClipHalfPx == halfPx &&
-            cachedClipSize == size &&
-            cachedClipDirection == layoutDirection
+        if (cachedClipHalfPx != halfPx ||
+            cachedClipSize != size ||
+            cachedClipDirection != layoutDirection
         ) {
-            cachedClipShape!!
-        } else {
-            val next = ContinuousRoundedRectangle(radius)
-            clipPath.rewind()
+            val next = ContinuousRoundedRectangle(halfPx * 0.5f)
+            artworkOutline.rewind()
             when (val outline = next.createOutline(size, layoutDirection, this)) {
-                is Outline.Rectangle -> clipPath.addRect(outline.rect)
-                is Outline.Rounded -> clipPath.addRoundRect(outline.roundRect)
-                is Outline.Generic -> clipPath.addPath(outline.path)
+                is Outline.Rectangle -> artworkOutline.addRect(outline.rect)
+                is Outline.Rounded -> artworkOutline.addRoundRect(outline.roundRect)
+                is Outline.Generic -> artworkOutline.addPath(outline.path)
             }
             cachedClipHalfPx = halfPx
             cachedClipSize = size
             cachedClipDirection = layoutDirection
-            cachedClipShape = next
-            next
         }
-        // Keep exact G2 continuous squircle corners bounded to corner tiles without
-        // uploading 1056x1056 SW path masks on every animated fluid-background frame.
-        clipGlassShape(Rect(Offset.Zero, size), radius, shape, clipPath) {
+        // A single contour avoids seams between independently rasterized clips.
+        clipPath(artworkOutline) {
             this@drawWithContent.drawContent()
         }
     }

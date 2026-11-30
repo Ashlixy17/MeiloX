@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -815,7 +816,7 @@ internal class PlayerSheetGlassMorphRenderer(
                 clipRect(0f, 0f, packedSize.width.toFloat(), packedSize.height.toFloat()) { drawLayer(completed) }
             }
             if (Build.VERSION.SDK_INT >= 36 && glow != null) {
-                clipGlassShape(bounds, radius, shape, path) {
+                clipPath(path) {
                     inset(bounds.left, bounds.top, size.width - bounds.right, size.height - bounds.bottom) {
                         val sourceBounds = lightBounds.translate(-bounds.topLeft)
                         pressLight.draw(this, glow.glowProgress,
@@ -899,7 +900,7 @@ internal class PlayerSheetGlassMorphRenderer(
                 ).asComposeRenderEffect()
             } else null
         } else {
-            clipGlassShape(bounds, radius, shape, path) {
+            clipPath(path) {
                 if (appearance.usesBackdrop) {
                     withTransform({
                         scale(1f / sampleScale.x, 1f / sampleScale.y, Offset.Zero)
@@ -923,7 +924,7 @@ internal class PlayerSheetGlassMorphRenderer(
                 }
             }
         }
-        clipGlassShape(bounds, radius, shape, path) {
+        clipPath(path) {
             if (useNavigationMaterial) {
                 withTransform({
                     translate(

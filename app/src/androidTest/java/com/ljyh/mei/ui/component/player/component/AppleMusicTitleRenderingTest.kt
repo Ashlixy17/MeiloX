@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -1937,6 +1938,46 @@ class AppleMusicTitleRenderingTest {
         for (x in listOf(24, 72)) for (y in listOf(24, 72)) {
             assertTrue("The ready painter must fill the same square",
                 loaded[loaded.width * x / 96, loaded.height * y / 96].blue > 0.8f)
+        }
+    }
+
+    @Test fun scaledArtworkDoesNotExposeTheBackdropAtFormerClipJoins() {
+        lateinit var artwork: AppleMusicArtworkFrame
+        val scale = 0.93f
+        compose.setContent {
+            val density = LocalDensity.current
+            val imageSize = with(density) { 96.dp.roundToPx() * scale }
+            val origin = with(density) { Offset(8.dp.toPx() + 0.37f, 8.dp.toPx() + 0.61f) }
+            artwork = AppleMusicArtworkFrame(
+                Rect(origin, Size(imageSize, imageSize)),
+                with(density) { 12.dp.toPx() },
+                shadowElevation = 0f,
+            )
+            Box(Modifier.size(112.dp).background(Color.Magenta).testTag("artwork_clip_host")) {
+                Box(
+                    Modifier.size(96.dp).graphicsLayer {
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        translationX = origin.x
+                        translationY = origin.y
+                        scaleX = scale
+                        scaleY = scale
+                    }.playerArtworkAppearance({ artwork }, { 1f }).background(Color.White),
+                )
+            }
+        }
+
+        val pixels = compose.onNodeWithTag("artwork_clip_host").captureToImage().toPixelMap()
+        val bounds = artwork.bounds
+        val cut = artwork.cornerRadius * 2f
+        // Sample both sides of each former join, outside the antialiased corner fringe.
+        for (x in 0 until pixels.width) for (y in 0 until pixels.height) {
+            val dx = minOf(x + 0.5f - bounds.left, bounds.right - x - 0.5f)
+            val dy = minOf(y + 0.5f - bounds.top, bounds.bottom - y - 0.5f)
+            if ((dx >= 2f && kotlin.math.abs(dy - cut) <= 2f) ||
+                (dy >= 2f && kotlin.math.abs(dx - cut) <= 2f)
+            ) {
+                assertTrue("The artwork must cover its backdrop at ($x, $y)", pixels[x, y].green > 0.98f)
+            }
         }
     }
 
