@@ -903,7 +903,8 @@ fun SourceLibraryScreen(
                 val podcastsRefreshing = podcastViewModel?.let {
                     it.selectTab(PodcastTab.Subscriptions)
                     it.refresh()
-                    it.state.value.isSubscriptionsLoading
+                    val podcastStatus = it.state.value
+                    podcastStatus.isSubscriptionsLoading || podcastStatus.isCreatedPodcastsLoading
                 } == true
                 coreRefreshing || createdRefreshing || podcastsRefreshing
             }
@@ -923,7 +924,8 @@ fun SourceLibraryScreen(
     val collapseProvider = remember(collapseState) { { collapseState.value } }
     val scrollEdgeProvider = remember(scrollEdgeState) { { scrollEdgeState.value } }
     val collectionLoading = combined.loading || ownState.refreshing || extra?.refreshing == true || podcastState?.isSubscriptionsLoading == true ||
-        podcastState?.isLoadingMoreSubscriptions == true || cloudState?.isLoading == true ||
+        podcastState?.isLoadingMoreSubscriptions == true || podcastState?.isCreatedPodcastsLoading == true ||
+        podcastState?.isLoadingMoreCreatedPodcasts == true || cloudState?.isLoading == true ||
         cloudState?.isLoadingMore == true || historyState.isRefreshing
     var pullRefreshing by remember(page, collection, featureOwner) { mutableStateOf(false) }
     LaunchedEffect(pullRefreshing, collectionLoading) {

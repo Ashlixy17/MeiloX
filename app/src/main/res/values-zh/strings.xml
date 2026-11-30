@@ -146,11 +146,15 @@
     <string name="podcast_featured">精选播客</string>
     <string name="podcast_discover">发现</string>
     <string name="podcast_my_subscriptions">我的订阅</string>
+    <string name="podcast_my_podcasts">我的播客</string>
+    <string name="podcast_empty_personal">还没有播客</string>
+    <string name="podcast_personal_sign_in">登录后查看我的播客</string>
     <string name="podcast_subscribe">订阅</string>
     <string name="podcast_subscribed">已订阅</string>
     <string name="podcast_duration_minutes">%1$d 分钟</string>
     <string name="podcast_program_count">%1$d 期</string>
     <string name="podcast_loading_more">正在加载更多播客</string>
+    <string name="podcast_load_more">加载更多</string>
     <string name="podcast_empty_subscriptions">还没有订阅播客</string>
     <string name="podcast_empty_subscriptions_description">打开播客详情后，轻点订阅即可在这里查看。</string>
     <string name="podcast_subscriptions_sign_in">登录后查看订阅</string>
@@ -843,6 +847,7 @@
     <string name="playlist_subscription_updating">正在更新收藏…</string>
     <string name="detail_playlist_unsubscribe">取消收藏歌单</string>
     <string name="detail_podcast_menu">播客操作</string>
+    <string name="detail_podcast_search">搜索单集</string>
     <string name="detail_podcast_unsubscribe">取消订阅</string>
     <string name="detail_podcast_download_all">下载全部（%1$d 期）</string>
     <string name="detail_download_queued">已添加 %1$d 项到下载队列</string>

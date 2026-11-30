@@ -12,6 +12,30 @@ import org.junit.Test
 
 class PodcastPagingTest {
     @Test
+    fun createdPodcastCursorSurvivesOverlappingPagesAndRefreshReplacesRows() {
+        val privatePodcast = podcast(1).copy(isPrivate = true, isVoiceCollection = true)
+        val subscribedPodcast = podcast(1)
+        val first = PodcastUiState(subscribedPodcasts = listOf(subscribedPodcast)).withCreatedPodcastPage(
+            PodcastPage(listOf(privatePodcast), true, 2, nextCursor = "first"),
+            reset = true,
+        )
+        val second = first.withCreatedPodcastPage(
+            PodcastPage(listOf(privatePodcast, podcast(2)), false, 2),
+            reset = false,
+        )
+        assertEquals("first", first.createdPodcastsCursor)
+        assertEquals(listOf("1", "2"), second.createdPodcasts.map(Podcast::id))
+        assertTrue(second.createdPodcasts.first().isPrivate)
+        assertEquals(listOf(subscribedPodcast), second.subscribedPodcasts)
+        assertEquals(listOf(privatePodcast, podcast(2)), second.personalPodcasts)
+        assertFalse(second.hasMoreCreatedPodcasts)
+
+        val refreshed = second.withCreatedPodcastPage(PodcastPage(emptyList(), false, 0), reset = true)
+        assertTrue(refreshed.createdPodcastsLoaded)
+        assertTrue(refreshed.createdPodcasts.isEmpty())
+    }
+
+    @Test
     fun subscriptionPagesAppendOnlyNewPodcasts() {
         val merged = appendUniquePodcasts(
             existing = listOf(podcast(1), podcast(2)),

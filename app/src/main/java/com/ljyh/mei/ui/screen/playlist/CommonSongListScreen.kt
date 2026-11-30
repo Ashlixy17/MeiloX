@@ -132,6 +132,7 @@ fun SongListDetailScreen(
     isPlaylistSearchActive: Boolean = false,
     onPlaylistSearchQueryChange: ((String) -> Unit)? = null,
     onPlaylistSearchActiveChange: (Boolean) -> Unit = {},
+    detailSearchLabel: String? = null,
     onShufflePlay: () -> Unit = onPlayAll,
     detailMenu: List<io.github.neoruaa.glasmio.ui.GlasmioCascadingMenuItem>? = null,
     selectionMode: Boolean = false,
@@ -177,7 +178,7 @@ fun SongListDetailScreen(
             onQueryChange = { onQueryChange(it.text) },
             onSearch = {},
             onDismiss = { onPlaylistSearchActiveChange(false) },
-            placeholder = "搜索歌名、歌手或专辑",
+            placeholder = detailSearchLabel ?: "搜索歌名、歌手或专辑",
             cancelLabel = "关闭搜索",
         )
     }
@@ -274,7 +275,7 @@ fun SongListDetailScreen(
                             listOf(
                                 meiloxHeaderAction(
                                     "search",
-                                    "搜索歌单",
+                                    detailSearchLabel ?: "搜索歌单",
                                     { onPlaylistSearchActiveChange(true) },
                                 ) {
                                     SfIcon(SfSymbol.Search, null)

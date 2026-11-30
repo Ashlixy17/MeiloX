@@ -146,11 +146,15 @@
     <string name="podcast_featured">Featured Podcasts</string>
     <string name="podcast_discover">Discover</string>
     <string name="podcast_my_subscriptions">My Subscriptions</string>
+    <string name="podcast_my_podcasts">My Podcasts</string>
+    <string name="podcast_empty_personal">No podcasts yet</string>
+    <string name="podcast_personal_sign_in">Sign in to see your podcasts</string>
     <string name="podcast_subscribe">Subscribe</string>
     <string name="podcast_subscribed">Subscribed</string>
     <string name="podcast_duration_minutes">%1$d min</string>
     <string name="podcast_program_count">%1$d episodes</string>
     <string name="podcast_loading_more">Loading more podcasts</string>
+    <string name="podcast_load_more">Load More</string>
     <string name="podcast_empty_subscriptions">No subscribed podcasts</string>
     <string name="podcast_empty_subscriptions_description">Open a podcast and tap Subscribe to keep it here.</string>
     <string name="podcast_subscriptions_sign_in">Sign in to view subscriptions</string>
@@ -843,6 +847,7 @@
     <string name="playlist_subscription_updating">Updating saved playlist…</string>
     <string name="detail_playlist_unsubscribe">Remove playlist</string>
     <string name="detail_podcast_menu">Podcast actions</string>
+    <string name="detail_podcast_search">Search Episodes</string>
     <string name="detail_podcast_unsubscribe">Unsubscribe</string>
     <string name="detail_podcast_download_all">Download all (%1$d episodes)</string>
     <string name="detail_download_queued">Added %1$d items to downloads</string>

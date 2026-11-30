@@ -208,8 +208,12 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     composable(
-        route = "${Screen.PodcastDetail.route}/{id}?providerId={providerId}",
-        arguments = listOf(navArgument("providerId") { type = NavType.StringType; nullable = true; defaultValue = null }, navArgument("id") { type = NavType.StringType }),
+        route = "${Screen.PodcastDetail.route}/{id}?providerId={providerId}&kind={kind}",
+        arguments = listOf(
+            navArgument("providerId") { type = NavType.StringType; nullable = true; defaultValue = null },
+            navArgument("id") { type = NavType.StringType },
+            navArgument("kind") { type = NavType.StringType; nullable = true; defaultValue = null },
+        ),
     ) {
         PodcastDetailScreen(it.arguments!!.getString("id").orEmpty())
     }

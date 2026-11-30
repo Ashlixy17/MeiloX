@@ -60,6 +60,7 @@ internal class SourceOnlineParser(val providerId: String, private val instanceId
         p.text("id"), p.text("name"), p.optional("picUrl"), p.optional("description"), p.optional("recommendation"),
         p.optional("categoryId"), p.optional("category"), p.optional("secondCategory"), p.int("programCount"),
         p.featureLong("subscriberCount"), p.featureLong("playCount"), host(p.get("host")), p.featureBoolean("isSubscribed"), p.optionalInt("feeType"), providerId,
+        isPrivate = p.featureBoolean("isPrivate"),
     ) }
     fun program(value: JsonElement): OnlinePodcastProgram = value.featureObject().let { p -> OnlinePodcastProgram(
         p.text("id"), p.text("name"), p.optional("coverUrl"), p.optional("description"), p.optionalLong("createTime"),

@@ -62,11 +62,15 @@ data class OnlineCloudPage(
 )
 
 data class OnlinePodcastHost(val id: String, val nickname: String, val avatarUrl: String?)
+internal const val VOICE_COLLECTION_KIND = "voiceCollection"
+
 data class OnlinePodcast(
     val id: String, val name: String, val picUrl: String?, val description: String?, val recommendation: String?,
     val categoryId: String?, val category: String?, val secondCategory: String?, val programCount: Int,
     val subscriberCount: Long, val playCount: Long, val host: OnlinePodcastHost?, val isSubscribed: Boolean,
     val feeType: Int?, val providerId: String = ProviderIds.NETEASE,
+    val isPrivate: Boolean = false,
+    val isVoiceCollection: Boolean = false,
 )
 data class OnlinePodcastCategory(val id: String, val name: String, val picUrl: String?)
 data class OnlinePodcastProgram(
@@ -83,7 +87,10 @@ data class OnlinePodcastProgram(
     ).toMediaMetadata().copy(isPodcast = true)
 }
 data class OnlinePodcastHome(val categories: List<OnlinePodcastCategory>, val featured: List<OnlinePodcast>, val personalized: List<OnlinePodcast>)
-data class OnlinePodcastPage(val podcasts: List<OnlinePodcast>, val hasMore: Boolean, val totalCount: Int, val fetchedCount: Int = podcasts.size)
+data class OnlinePodcastPage(
+    val podcasts: List<OnlinePodcast>, val hasMore: Boolean, val totalCount: Int,
+    val fetchedCount: Int = podcasts.size, val nextCursor: String? = null,
+)
 data class OnlinePodcastProgramPage(val programs: List<OnlinePodcastProgram>, val hasMore: Boolean, val totalCount: Int, val fetchedCount: Int = programs.size)
 data class OnlinePodcastDetail(val podcast: OnlinePodcast, val programs: List<OnlinePodcastProgram>, val hasMore: Boolean, val totalCount: Int, val nextOffset: Int = programs.size)
 

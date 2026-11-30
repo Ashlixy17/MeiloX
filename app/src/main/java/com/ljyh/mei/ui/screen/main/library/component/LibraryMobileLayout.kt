@@ -106,7 +106,9 @@ import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.model.Album
+import com.ljyh.mei.source.shared.OnlinePodcast
 import com.ljyh.mei.ui.navigation.LibraryPage
+import com.ljyh.mei.ui.navigation.MeiNavigator
 import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.ui.screen.main.library.LibraryCollectionState
 import com.ljyh.mei.ui.screen.main.library.LibraryPlaylistFilter
@@ -119,6 +121,10 @@ import com.ljyh.mei.ui.screen.playlist.component.StandaloneTrackActionOverlay
 import com.ljyh.mei.ui.screen.podcast.PodcastViewModel
 import com.ljyh.mei.ui.screen.podcast.PodcastUiState
 import com.ljyh.mei.ui.screen.podcast.PodcastTab
+import com.ljyh.mei.ui.screen.podcast.CreatedPodcastFooter
+import com.ljyh.mei.ui.screen.podcast.hasCreatedPodcastFooter
+import com.ljyh.mei.ui.screen.podcast.navigateToPodcastDetail
+import com.ljyh.mei.ui.screen.podcast.personalPodcastSubtitle
 import com.ljyh.mei.utils.rememberPreference
 import io.github.neoruaa.glasmio.scaffold.GlasmioPullToRefreshBox
 
@@ -315,7 +321,9 @@ fun LibraryMobileLayout(
     val collectionLoading = if (selectedPage == LibraryPage.Playlists) {
         playlistState.isLoading
     } else {
-        (showsAlbums && albumState.isLoading) || (showsPodcasts && podcastState?.isSubscriptionsLoading == true)
+        (showsAlbums && albumState.isLoading) || (showsPodcasts && podcastState?.let {
+            it.isSubscriptionsLoading || it.isCreatedPodcastsLoading || it.isLoadingMoreCreatedPodcasts
+        } == true)
     }
     var isPullRefreshing by remember(selectedPage, mergeAlbumPodcasts) { mutableStateOf(false) }
     LaunchedEffect(isPullRefreshing, collectionLoading) {
@@ -750,38 +758,30 @@ private fun LibraryPlaylistRow(playlist: Playlist, showDivider: Boolean, onClick
 }
 
 internal fun LazyListScope.libraryPodcastItems(
-    navController: com.ljyh.mei.ui.navigation.MeiNavigator,
+    navController: MeiNavigator,
     state: PodcastUiState,
     viewModel: PodcastViewModel,
     query: String,
     columns: Int,
     rowSpacing: Dp = 0.dp,
 ) {
-    val podcasts = state.subscribedPodcasts.filterIfSearching(query) { podcast ->
-        podcast.name.containsQuery(query) ||
-            podcast.host?.nickname.containsQuery(query) ||
-            podcast.category.containsQuery(query) ||
-            podcast.description.containsQuery(query) ||
-            podcast.recommendation.containsQuery(query)
-    }
-    items(podcasts.chunked(columns), key = { "podcasts-${it.first().id}" }) { row ->
+    val podcasts = state.personalPodcasts.filterIfSearching(query) { it.matchesLibraryPodcastQuery(query) }
+    items(podcasts.chunked(columns), key = { row -> row.first().let { "podcasts-${it.providerId}:${it.id}" } }) { row ->
         Row(Modifier.fillMaxWidth().padding(bottom = rowSpacing), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             row.forEach { podcast ->
                 LibraryGridItem(
                     title = podcast.name,
-                    subtitle = podcast.host?.nickname ?: podcast.category.orEmpty(),
+                    subtitle = podcast.personalPodcastSubtitle().orEmpty(),
                     cover = podcast.picUrl.orEmpty(),
-                    onClick = {
-                        Screen.PodcastDetail.navigate(navController) {
-                            addPath(android.net.Uri.encode(podcast.id))
-                            addQuery("providerId", android.net.Uri.encode(podcast.providerId))
-                        }
-                    },
+                    onClick = { podcast.navigateToPodcastDetail(navController) },
                     modifier = Modifier.weight(1f),
                 )
             }
             repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
         }
+    }
+    if (state.hasCreatedPodcastFooter) item("library-created-podcast-pagination") {
+        CreatedPodcastFooter(state, viewModel)
     }
     val loading = state.isSubscriptionsLoading || state.isLoadingMoreSubscriptions ||
         (!state.subscriptionsLoaded && state.subscriptionsError == null)
@@ -798,15 +798,24 @@ internal fun LazyListScope.libraryPodcastItems(
                 } else viewModel::loadMoreSubscriptions,
             )
         }
-    } else if (podcasts.isEmpty()) {
+    } else if (podcasts.isEmpty() && !state.hasCreatedPodcastFooter) {
         item(key = "library-podcast-empty") {
+            val message = when {
+                query.isNotEmpty() -> R.string.no_search_results
+                state.supportsCreatedPodcasts -> R.string.podcast_empty_personal
+                else -> R.string.podcast_empty_subscriptions
+            }
             EmptyState(
-                stringResource(if (query.isNotEmpty()) R.string.no_search_results else R.string.podcast_empty_subscriptions),
+                stringResource(message),
                 SfSymbol.Microphone,
             )
         }
     }
 }
+
+private fun OnlinePodcast.matchesLibraryPodcastQuery(query: String): Boolean =
+    name.containsQuery(query) || host?.nickname.containsQuery(query) || category.containsQuery(query) ||
+        description.containsQuery(query) || recommendation.containsQuery(query)
 
 internal fun LazyListScope.libraryCloudItems(
     state: CloudMusicUiState,

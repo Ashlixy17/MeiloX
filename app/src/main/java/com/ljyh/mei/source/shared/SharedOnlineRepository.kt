@@ -140,16 +140,34 @@ class SharedOnlineSession internal constructor(
     }
     suspend fun podcasts(categoryId: String, offset: Int = 0, limit: Int = 30): List<OnlinePodcast> =
         parser().let { parse -> invoke("podcasts", "podcasts", params("categoryId" to categoryId, "offset" to offset, "limit" to limit)).featureList(100).map(parse::podcast) }
-    suspend fun podcastDetail(id: String, offset: Int = 0, limit: Int = 50): OnlinePodcastDetail {
+    suspend fun podcastDetail(id: String, offset: Int = 0, limit: Int = 50, isVoiceCollection: Boolean = false): OnlinePodcastDetail {
         val parse = parser()
-        val page = invoke("podcasts", "podcastDetail", params("id" to id, "offset" to offset, "limit" to limit)).featureObject()
-        return OnlinePodcastDetail(parse.podcast(page.get("podcast") ?: invalidFeature()), page.featureList("programs", 100).map(parse::program).distinctBy { it.id }, page.featureBoolean("hasMore"), page.int("totalCount"), page.int("nextOffset"))
+        val page = invoke("podcasts", "podcastDetail", podcastParameters(id, offset, limit, isVoiceCollection)).featureObject()
+        val podcast = parse.podcast(page.get("podcast") ?: invalidFeature()).copy(isVoiceCollection = isVoiceCollection)
+        return OnlinePodcastDetail(podcast, page.featureList("programs", 100).map(parse::program).distinctBy { it.id }, page.featureBoolean("hasMore"), page.int("totalCount"), page.int("nextOffset"))
     }
     suspend fun podcastProgram(id: String): OnlinePodcastProgram = parser().program(invoke("podcasts", "podcastProgram", params("id" to id)))
-    suspend fun podcastPrograms(id: String, offset: Int = 0, limit: Int = 50): OnlinePodcastProgramPage {
+    suspend fun podcastPrograms(id: String, offset: Int = 0, limit: Int = 50, isVoiceCollection: Boolean = false): OnlinePodcastProgramPage {
         val parse = parser()
-        val page = invoke("podcasts", "podcastPrograms", params("id" to id, "offset" to offset, "limit" to limit)).featureObject()
+        val page = invoke("podcasts", "podcastPrograms", podcastParameters(id, offset, limit, isVoiceCollection)).featureObject()
         return OnlinePodcastProgramPage(page.featureList("programs", 100).map(parse::program), page.featureBoolean("hasMore"), page.int("totalCount"), page.int("fetchedCount"))
+    }
+    private fun podcastParameters(id: String, offset: Int, limit: Int, isVoiceCollection: Boolean): JsonObject =
+        params("id" to id, "offset" to offset, "limit" to limit, "kind" to VOICE_COLLECTION_KIND.takeIf { isVoiceCollection })
+
+    suspend fun createdPodcasts(cursor: String? = null): OnlinePodcastPage {
+        val parse = parser()
+        val page = invoke("podcasts", "createdPodcasts", params("cursor" to cursor)).featureObject()
+        val nextCursor = page.optional("nextCursor")
+        val hasMore = page.featureBoolean("hasMore")
+        if (hasMore && (nextCursor == null || nextCursor == cursor)) invalidFeature()
+        return OnlinePodcastPage(
+            podcasts = page.featureList("podcasts", 100).map { parse.podcast(it).copy(isVoiceCollection = true) },
+            hasMore = hasMore,
+            totalCount = page.int("totalCount"),
+            fetchedCount = page.int("fetchedCount"),
+            nextCursor = nextCursor,
+        )
     }
     suspend fun subscribedPodcasts(offset: Int = 0, limit: Int = 50): OnlinePodcastPage {
         val parse = parser()

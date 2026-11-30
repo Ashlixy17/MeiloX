@@ -146,11 +146,15 @@
     <string name="podcast_featured">精選 Podcast</string>
     <string name="podcast_discover">探索</string>
     <string name="podcast_my_subscriptions">我的訂閱</string>
+    <string name="podcast_my_podcasts">我的 Podcast</string>
+    <string name="podcast_empty_personal">尚無 Podcast</string>
+    <string name="podcast_personal_sign_in">登入後查看我的 Podcast</string>
     <string name="podcast_subscribe">訂閱</string>
     <string name="podcast_subscribed">已訂閱</string>
     <string name="podcast_duration_minutes">%1$d 分鐘</string>
     <string name="podcast_program_count">%1$d 集</string>
     <string name="podcast_loading_more">正在載入更多 Podcast</string>
+    <string name="podcast_load_more">載入更多</string>
     <string name="podcast_empty_subscriptions">還沒有訂閱 Podcast</string>
     <string name="podcast_empty_subscriptions_description">開啟 Podcast 詳情後，點一下訂閱即可在這裡查看。</string>
     <string name="podcast_subscriptions_sign_in">登入後查看訂閱</string>
@@ -843,6 +847,7 @@
     <string name="playlist_subscription_updating">正在更新收藏…</string>
     <string name="detail_playlist_unsubscribe">取消收藏歌單</string>
     <string name="detail_podcast_menu">播客操作</string>
+    <string name="detail_podcast_search">搜尋單集</string>
     <string name="detail_podcast_unsubscribe">取消訂閱</string>
     <string name="detail_podcast_download_all">下載全部（%1$d 期）</string>
     <string name="detail_download_queued">已加入 %1$d 項到下載佇列</string>

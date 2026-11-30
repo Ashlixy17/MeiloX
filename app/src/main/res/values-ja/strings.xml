@@ -146,11 +146,15 @@
   <string name="podcast_featured">注目のポッドキャスト</string>
   <string name="podcast_discover">探す</string>
   <string name="podcast_my_subscriptions">自分の購読済み</string>
+  <string name="podcast_my_podcasts">マイポッドキャスト</string>
+  <string name="podcast_empty_personal">ポッドキャストはまだありません</string>
+  <string name="podcast_personal_sign_in">ログインして自分のポッドキャストを表示</string>
   <string name="podcast_subscribe">購読</string>
   <string name="podcast_subscribed">購読中</string>
   <string name="podcast_duration_minutes">%1$d 分</string>
   <string name="podcast_program_count">%1$d 件のエピソード</string>
   <string name="podcast_loading_more">ポッドキャストをさらに読み込み中</string>
+  <string name="podcast_load_more">さらに読み込む</string>
   <string name="podcast_empty_subscriptions">購読中のポッドキャストはありません</string>
   <string name="podcast_empty_subscriptions_description">ポッドキャストを開いて「購読」をタップするとここに表示されます。</string>
   <string name="podcast_subscriptions_sign_in">購読を表示するにはサインインしてください</string>
@@ -838,6 +842,7 @@
   <string name="playlist_subscription_updating">保存したプレイリストを更新中…</string>
   <string name="detail_playlist_unsubscribe">プレイリストを削除</string>
   <string name="detail_podcast_menu">ポッドキャストのアクション</string>
+  <string name="detail_podcast_search">エピソードを検索</string>
   <string name="detail_podcast_unsubscribe">購読を解除</string>
   <string name="detail_podcast_download_all">すべてダウンロード (%1$d 件のエピソード)</string>
   <string name="detail_download_queued">%1$d 件をダウンロードに追加しました</string>
