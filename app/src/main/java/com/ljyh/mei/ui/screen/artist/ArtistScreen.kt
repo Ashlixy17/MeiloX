@@ -113,6 +113,7 @@ import com.ljyh.mei.ui.local.LocalPageAppearance
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.navigation.MeiloXDetailTitlePosition
 import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
+import com.ljyh.mei.ui.navigation.registerMeiloXNavigationViewport
 import com.ljyh.mei.ui.navigation.rememberMeiloXDetailTitleProgress
 import com.ljyh.mei.ui.theme.LocalAccentSeedColor
 import com.ljyh.mei.ui.theme.MusicTheme
@@ -154,6 +155,7 @@ internal fun ArtistDetailPageLayout(
     isArtistUnavailable: Boolean = false,
     footer: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {},
 ) {
+    if (!isArtistUnavailable) registerMeiloXNavigationViewport(scrollState)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val titlePosition = remember(scrollState, landscape) { MeiloXDetailTitlePosition() }
         val titleProgress = rememberMeiloXDetailTitleProgress(titlePosition) {

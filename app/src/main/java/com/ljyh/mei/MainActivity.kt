@@ -621,6 +621,11 @@ class MainActivity : ComponentActivity() {
             val navigationViewportProvider = remember(pageHeaders, navController) {
                 { pageHeaders.entry(navController.currentEntry?.contentKey ?: MeiRoute(Screen.Home.route).contentKey).viewport }
             }
+            val pageChromeColors = remember(pageHeaders, navController) {
+                derivedStateOf {
+                    navController.currentEntry?.let { pageHeaders.entry(it.contentKey).spec.colors }
+                }
+            }
             val navigationScroll = rememberMeiloXNavigationScrollState(
                 viewportProvider = navigationViewportProvider,
                 enabled = navigationScrollAllowed.value && !active && !keepBottomBarExpanded &&
@@ -1564,7 +1569,6 @@ class MainActivity : ComponentActivity() {
                                         contentBackdrop = pageContentBackdrop,
                                         header = { pageHeaders.entry(it).spec },
                                         topBar = if (isLandscape) ({ availableWidth ->
-                                            val header = currentEntry?.let { pageHeaders.entry(it.contentKey).spec }
                                             AnimatedVisibility(
                                                 visible = navigationPreferences != null &&
                                                     playerVisibilitySynchronized &&
@@ -1575,7 +1579,7 @@ class MainActivity : ComponentActivity() {
                                                     onDispose { adaptiveNavigation.tabBarBounds.value = null }
                                                 }
                                                 CompositionLocalProvider(
-                                                    LocalGlassColors provides (header?.colors ?: glassColors),
+                                                    LocalGlassColors provides (pageChromeColors.value ?: glassColors),
                                                 ) {
                                                     GlasmioTabBar(
                                                         items = navigationTabs,
@@ -1777,19 +1781,23 @@ class MainActivity : ComponentActivity() {
                                     symbol = item.symbol,
                                 )
                             }
-                            AnimatedBottomNavigationRow(
-                                compactProgress = compactNavigationProgress,
-                                hint = navigationHint,
-                                items = navigationTabs,
-                                selectedKey = selectedNavigationItem,
-                                onExpand = navigationScroll::expand,
-                                onSelected = selectNavigationItem,
-                                onSearchClick = { openSearchTab(true) },
-                                backdrop = bottomControlsBackdrop,
-                                playerBottomSheetState = playerBottomSheetState,
-                                bottomMargin = navigationBottomMargin,
-                                onSearchBoundsChanged = { adaptiveNavigation.tabBarBounds.value = it },
-                            )
+                            CompositionLocalProvider(
+                                LocalGlassColors provides (pageChromeColors.value ?: glassColors),
+                            ) {
+                                AnimatedBottomNavigationRow(
+                                    compactProgress = compactNavigationProgress,
+                                    hint = navigationHint,
+                                    items = navigationTabs,
+                                    selectedKey = selectedNavigationItem,
+                                    onExpand = navigationScroll::expand,
+                                    onSelected = selectNavigationItem,
+                                    onSearchClick = { openSearchTab(true) },
+                                    backdrop = bottomControlsBackdrop,
+                                    playerBottomSheetState = playerBottomSheetState,
+                                    bottomMargin = navigationBottomMargin,
+                                    onSearchBoundsChanged = { adaptiveNavigation.tabBarBounds.value = it },
+                                )
+                            }
                         }
                         selectionToolbar.content.value?.let { toolbar ->
                             Box(Modifier.align(Alignment.BottomCenter).zIndex(3f)
