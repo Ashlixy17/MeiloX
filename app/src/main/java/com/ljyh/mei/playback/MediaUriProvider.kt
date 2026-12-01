@@ -346,7 +346,7 @@ class MediaUriProvider @Inject constructor(
         }
 
         val knownSource = resolvedMediaSource(mediaId).takeUnless { forDownload }
-            ?.takeIf { it.resolution?.actualAudioProviderId?.let { provider -> provider == ref.providerId } != false }
+            ?.takeIf { it.resolution.suppliesOriginalTrack(ref) && it.resolution?.instanceId == owner.instanceId }
             ?.takeIf { it.sourceIdentity != null && !sourceIsRejected(mediaId, it.sourceIdentity) }
         val knownQuality = MusicQuality.entries.firstOrNull { it.text == knownSource?.actualQuality }
             ?.takeIf { supportDolby || it != MusicQuality.DOLBY }
@@ -434,7 +434,7 @@ class MediaUriProvider @Inject constructor(
     ): MusicQuality? {
         val cached = urlCache["$mediaId:${quality.text}"]
         if (cached != null && cached.expiresAtMs > System.currentTimeMillis() &&
-            cached.owner === owner && cached.accountRevision == account && cached.hasSupportedQuality(mediaId) &&
+            cached.owner === owner && cached.ref == ref && cached.accountRevision == account && cached.hasSupportedQuality(mediaId) &&
             cached.actualQuality == quality.text && (forDownload || !cached.isRejectedSource(mediaId))) return quality
         return try {
             val capability = owner as? PlaybackCapability ?: return null

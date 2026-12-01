@@ -1019,9 +1019,6 @@ class MusicService : MediaLibraryService(),
             MusicQuality.entries.firstOrNull { it.text == normalizePlaybackQuality(actual) }
         }
         currentMusicQuality.value = quality
-        if (quality != null && quality !in availableMusicQualities.value) {
-            availableMusicQualities.value = (availableMusicQualities.value + quality).sortedBy { it.ordinal }
-        }
     }
 
     private fun resetCurrentQualityState(mediaId: String?) {
@@ -1062,8 +1059,7 @@ class MusicService : MediaLibraryService(),
                     }
                 }
                 if (generation == qualityGeneration && player.currentMediaItem?.mediaId == mediaId) {
-                    availableMusicQualities.value = (qualities + listOfNotNull(currentMusicQuality.value))
-                        .distinct().sortedBy { it.ordinal }
+                    availableMusicQualities.value = qualities
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -1968,7 +1964,9 @@ class MusicService : MediaLibraryService(),
 
         if (shouldTryLowerPlaybackQuality(error.errorCode)) {
             val mediaId = player.currentMediaItem?.mediaId
-            val failedQuality = currentMusicQuality.value
+            val failedQuality = currentMusicQuality.value.takeIf {
+                currentPlaybackResolution.value.suppliesOriginalTrack(player.currentMetadata?.trackRef)
+            }
             val failedCacheKey = mediaId?.let { mediaUriProvider.resolvedMediaSource(it)?.cacheKey }
             if (mediaId != null && mediaUriProvider.rejectCurrentSource(mediaId)) {
                 availableQualitiesJob?.cancel()

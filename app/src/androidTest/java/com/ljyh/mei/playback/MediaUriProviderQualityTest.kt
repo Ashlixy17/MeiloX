@@ -403,8 +403,10 @@ class MediaUriProviderQualityTest {
             calls.incrementAndGet()
             source(request.level, "new-source")
         }
-        val cachedKey = playbackCacheKey("1", "jymaster", "cached-source", 12345)
-        provider.rememberCachedSource("1", "jymaster", cachedKey, Uri.parse("https://example.test/cached"))
+        val resolved = provider.resolveMediaSource("1", "jymaster")
+        val cachedKey = checkNotNull(resolved.cacheKey)
+        provider.clearQualityState()
+        provider.rememberCachedSource("1", "jymaster", cachedKey, resolved.uri)
 
         assertEquals(listOf(MusicQuality.JYMASTER), provider.getAvailableMusicQualities("1", true))
         assertTrue(provider.rejectCurrentSource("1"))
@@ -413,7 +415,7 @@ class MediaUriProviderQualityTest {
         assertEquals(null, provider.resolvedMediaSource("1"))
         assertFalse(provider.isRejectedCachedSource("1", cachedKey))
         provider.resolveMediaSource("1", "jymaster")
-        assertEquals(1, calls.get())
+        assertEquals(2, calls.get())
     }
 
     @Test
@@ -587,15 +589,24 @@ class MediaUriProviderQualityTest {
     }
 
     @Test
-    fun downloadMenuDoesNotSeedUnverifiedPlayingQuality() = runBlocking {
+    fun cachedPlaybackWithoutOriginalRecordingProvenanceDoesNotAddMenuOptions() = runBlocking {
         val provider = provider(catalog = "{}") { error("No catalog candidate should be queried") }
-        provider.rememberCachedSource(
-            "1", "jymaster", playbackCacheKey("1", "jymaster", "saved-source", 12345),
-            Uri.parse("https://example.test/saved-source"),
+        val origin = TrackRef(ProviderIds.NETEASE, "1")
+        val resource = AudioResource("https://example.test/saved-source", "jymaster", contentId = "saved-source")
+        val keys = listOf(
+            playbackCacheKey("1", resource.quality, resource.contentId, resource.contentLength),
+            resolvedPlaybackCacheKey(PlaybackResolution(origin, TrackRef("fixture", "1"), "fixture",
+                ProviderInstanceId("fixture"), resource, emptyList())),
+            resolvedPlaybackCacheKey(PlaybackResolution(origin, origin.copy(trackId = "2"), origin.providerId,
+                ProviderInstanceId(origin.providerId), resource, emptyList())),
         )
-
-        assertTrue(provider.getAvailableDownloadQualities("1").isEmpty())
-        assertEquals(listOf(MusicQuality.JYMASTER), provider.getAvailableMusicQualities("1", true))
+        for (key in keys) {
+            provider.clearQualityState()
+            provider.rememberCachedSource("1", resource.quality, key, Uri.parse(resource.uri))
+            assertEquals(resource.quality, provider.resolvedMediaSource("1")?.actualQuality)
+            assertTrue(provider.getAvailableMusicQualities("1", true).isEmpty())
+            assertTrue(provider.getAvailableDownloadQualities("1").isEmpty())
+        }
     }
 
     @Test
