@@ -1066,11 +1066,14 @@ internal class ScriptMusicProvider(
                         (SourceCapability.ACCOUNT in capabilities || "login" in features ||
                             manifest.permissions.effects.any { it == "web.page" || it == "web.auth" })
                     val accountChanged = next != callOwner.account || unknownAccountChanged
-                    if (accountChanged && !logout) {
-                        val verifiedWebLogin = webAuth != null && call.result.isJsonObject &&
-                            call.result.asJsonObject.get("authenticated") == JsonPrimitive(true)
-                        // Unlink the old profile before making credentials for a different account durable.
-                        if (!verifiedWebLogin) retireWebSession()
+                    val verifiedWebLogin = webAuth != null && call.result.isJsonObject &&
+                        call.result.asJsonObject.get("authenticated") == JsonPrimitive(true)
+                    val isolatedLogin = verifiedWebLogin && BundledSourceProvisioner.isNeteaseWebLogin(id, instanceId, "login", loginAction)
+                    val changedWebCredentials = manifest.id == BundledSourceProvisioner.NETEASE_ID &&
+                        id == ProviderIds.NETEASE && BundledSourceProvisioner.webCredentialsChanged(inputStorage, nextStorage)
+                    if (!logout && (isolatedLogin || changedWebCredentials || accountChanged && !verifiedWebLogin)) {
+                        // A verified isolated login never established the new account in the persistent WebView.
+                        retireWebSession()
                     }
                     saveStorage(nextStorage)
                     try {

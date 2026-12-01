@@ -176,13 +176,15 @@ private fun SourceWebPage(page: SourceWebRequest, modifier: Modifier) {
                     WebView(viewContext).apply {
                         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                         setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                        val profile = try { createSourceWebProfile(context, page.profileName) }
-                        catch (_: Exception) {
+                        val profile = try {
+                            createSourceWebProfile(context, page.profileName, page.browserProfileName).also {
+                                WebViewCompat.setProfile(this, page.browserProfileName)
+                            }
+                        } catch (_: Exception) {
                             destroy()
                             page.fail(SourceErrorCode.UNAVAILABLE)
                             return@apply
                         }
-                        WebViewCompat.setProfile(this, page.profileName)
                         profile.serviceWorkerController.serviceWorkerWebSettings.apply {
                             blockNetworkLoads = false
                             allowFileAccess = false
@@ -322,7 +324,7 @@ private fun SourceWebPage(page: SourceWebRequest, modifier: Modifier) {
                             view.stopLoading()
                             view.webChromeClient = null
                             view.destroy()
-                            flushSourceWebProfile(profile)
+                            if (page.browserProfileName == page.profileName) flushSourceWebProfile(profile)
                         }
                     }
                 },

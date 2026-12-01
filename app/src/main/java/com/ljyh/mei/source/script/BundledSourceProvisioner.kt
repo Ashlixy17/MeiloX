@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import com.ljyh.mei.constants.*
+import com.ljyh.mei.data.network.NeteaseSessionType
 import com.ljyh.mei.data.network.neteaseSessionType
 import com.ljyh.mei.source.api.ProviderIds
+import com.ljyh.mei.source.api.ProviderInstanceId
 import com.ljyh.mei.source.shared.OnlineSessionKind
 import com.ljyh.mei.source.shared.OnlineSessionState
 import com.ljyh.mei.utils.dataStore
@@ -19,7 +21,7 @@ import kotlinx.coroutines.flow.first
 /** Only these bundled, pinned bytes may receive the former built-in source's credentials. */
 internal object BundledSourceProvisioner {
     const val NETEASE_ID = "org.meilox.source.netease"
-    const val NETEASE_SHA256 = "5648d87bdb71e4158962ad9a3c33c263c2242ed2eb5af6b3149d09550963df75"
+    const val NETEASE_SHA256 = "0e4c108e315fc54bc159d1111e9a81a67fc236fea9b85b96f2d08a7b42df1001"
     private const val MARKER = ".netease-default-v1"
     private const val JOURNAL = ".netease-bundle-transaction"
     private val packageFiles = setOf("manifest.json", "index.js", "LICENSE", "NOTICE")
@@ -88,11 +90,9 @@ internal object BundledSourceProvisioner {
         val temporary = unpack(root, bytes)
         try {
             val previous = context.dataStore.data.first()
-            val migrated = legacyConfiguration(previous)
             // Commit the encrypted account before publishing the install or clearing legacy keys.
-            val device = previous[NeteaseDeviceRegisteredModelKey]?.let { mapOf("deviceRegisteredModel" to it) }.orEmpty()
-            secrets.write(NETEASE_ID, "storage", migrated.filterKeys { it in sessionFields } + device)
-            secrets.write(NETEASE_ID, "config", migrated - sessionFields)
+            secrets.write(NETEASE_ID, "storage", legacyStorage(previous))
+            secrets.write(NETEASE_ID, "config", legacyConfiguration(previous))
             com.ljyh.mei.source.core.SourcePreferences(context.dataStore).update {
                 it.copy(fallbackOrder = legacyOrder(it.fallbackOrder))
             }
@@ -164,8 +164,19 @@ internal object BundledSourceProvisioner {
         return provenance.substringBefore(':') == NETEASE_SHA256 && ownsBundledInstallation(directory, provenance)
     }
 
+    internal fun isNeteaseWebLogin(providerId: String, instanceId: ProviderInstanceId, feature: String?, action: String?) =
+        providerId == ProviderIds.NETEASE && instanceId.value == "script:$NETEASE_ID:default" &&
+            feature == "login" && action == "webLogin"
+
+    internal fun webCredentialsChanged(previous: Map<String, String>, next: Map<String, String>): Boolean =
+        next["credentialOwner"] != null && (next["credentialOwner"] != previous["credentialOwner"] ||
+            previous["credentialAccountId"] != null && next["credentialAccountId"] != previous["credentialAccountId"])
+
     internal fun sessionState(configuration: Map<String, String>, storage: Map<String, String>): OnlineSessionState {
-        val authenticated = accountToken(storage["cookie"] ?: configuration["cookie"]) != null
+        val cookie = storage["cookie"] ?: configuration["cookie"]
+        val unboundHeader = storage["credentialOwner"] == null && cookie != configuration["cookie"] &&
+            legacyCookiePair.matches(cookie.orEmpty().trim())
+        val authenticated = storage["credentialOwner"] != "" && accountToken(cookie, unboundHeader) != null
         val sessionType = storage["sessionType"]?.takeIf(String::isNotEmpty) ?: configuration["sessionType"]
         val kind = when {
             !authenticated -> OnlineSessionKind.None
@@ -175,15 +186,17 @@ internal object BundledSourceProvisioner {
         return OnlineSessionState(ProviderIds.NETEASE, authenticated, kind)
     }
 
-    private fun accountToken(value: String?): String? {
-        val cookie = value.orEmpty().take(16_000)
-        if (cookie.isEmpty() || '\r' in cookie || '\n' in cookie) return null
-        val header = if (netEaseCookieFields.containsMatchIn(cookie)) cookie else "MUSIC_U=$cookie"
+    private fun accountToken(value: String?, headerOnly: Boolean = false): String? {
+        if (value == null || '\r' in value || '\n' in value) return null
+        val cookie = value.take(16_000).trim()
+        if (cookie.isEmpty()) return null
+        val header = if (headerOnly || ';' in cookie || netEaseCookieFields.containsMatchIn(cookie)) cookie else "MUSIC_U=$cookie"
         return header.splitToSequence(';').map(String::trim).firstOrNull { it.startsWith("MUSIC_U=") }
             ?.removePrefix("MUSIC_U=")?.takeIf(String::isNotEmpty)
     }
 
-    private val netEaseCookieFields = Regex("(^|;\\s*)(MUSIC_U|MUSIC_A|__csrf|NMTID|os|deviceId)=")
+    private val netEaseCookieFields = Regex("^(MUSIC_U|MUSIC_A|__csrf|URS_APPID|NMCID|NMDI|NMTID|os|deviceId|sDeviceId)=")
+    private val legacyCookiePair = Regex("[A-Za-z0-9_.-]+=.*[^=].*")
 
     internal fun contentFingerprint(directory: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -223,23 +236,33 @@ internal object BundledSourceProvisioner {
         NeteaseNmcidKey, NeteaseNmdiKey, NeteaseNmtidKey)
 
     internal fun migrateStoredSession(config: Map<String, String>, storage: Map<String, String>): Map<String, String> {
-        // A server cookie refresh may have copied only the header to storage for the same account.
+        // The plugin sanitizes unbound records, including device identifiers in the original header.
         if ("cookie" in storage) {
             val token = accountToken(storage["cookie"]) ?: return storage
-            if (token != accountToken(config["cookie"])) return storage
+            if (storage["credentialOwner"] == token || token != accountToken(config["cookie"])) return storage
         }
-        return config.filterKeys { it in sessionFields } + storage
+        val previous = if ("cookie" in storage) storage else storage - "credentialOwner"
+        return config.filterKeys { it in sessionFields } + previous
     }
 
     internal fun configuredSession(config: Map<String, String>, storage: Map<String, String>,
         values: Map<String, String>): Map<String, String> {
         val updates = values.filterKeys { it in sessionFields }
-        if ("cookie" in updates) return updates
+        updates["cookie"]?.let { cookie ->
+            val token = accountToken(cookie) ?: return mapOf("cookie" to "")
+            // All fields in this submission were supplied together. Never retain another session's state.
+            return updates + ("credentialOwner" to token)
+        }
         val changedConfigKeys = (values.keys + config.keys).filter { it !in sessionFields && config[it] != values[it] }
         return storage - changedConfigKeys.toSet() + updates
     }
 
     internal fun legacyConfiguration(preferences: Preferences): Map<String, String> = buildMap {
+        preferences[DeviceIdKey]?.takeIf(String::isNotBlank)?.let { put("deviceId", it) }
+        preferences[SDeviceIdKey]?.takeIf(String::isNotBlank)?.let { put("sDeviceId", it) }
+    }
+
+    internal fun legacyStorage(preferences: Preferences): Map<String, String> = buildMap {
         val musicU = preferences[CookieKey].orEmpty()
         val musicA = preferences[NeteaseMusicAKey].orEmpty()
         val csrf = preferences[NeteaseCsrfKey].orEmpty()
@@ -249,8 +272,12 @@ internal object BundledSourceProvisioner {
             if (csrf.isNotBlank()) add("__csrf=$csrf")
         }.joinToString("; "))
         put("sessionType", preferences.neteaseSessionType().name.lowercase())
-        for ((key, value) in listOf("deviceId" to preferences[DeviceIdKey], "sDeviceId" to preferences[SDeviceIdKey],
-            "musicA" to preferences[NeteaseMusicAKey], "csrf" to preferences[NeteaseCsrfKey],
+        // Native mobile login wrote the token and its auxiliary credentials in one DataStore edit.
+        if (musicU.isNotBlank() && preferences[NeteaseSessionTypeKey] == NeteaseSessionType.Mobile.name) {
+            put("credentialOwner", musicU)
+        }
+        preferences[NeteaseDeviceRegisteredModelKey]?.let { put("deviceRegisteredModel", it) }
+        for ((key, value) in listOf("musicA" to preferences[NeteaseMusicAKey], "csrf" to preferences[NeteaseCsrfKey],
             "ursAppId" to preferences[NeteaseUrsAppIdKey], "refreshToken" to preferences[NeteaseRefreshTokenKey],
             "userId" to preferences[UserIdKey])) if (!value.isNullOrBlank()) put(key, value)
     }

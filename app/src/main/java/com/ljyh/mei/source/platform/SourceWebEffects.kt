@@ -14,6 +14,7 @@ import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.api.SourceHostEffect
 import com.ljyh.mei.source.api.SourceHostEffectResult
+import com.ljyh.mei.source.script.BundledSourceProvisioner
 import com.ljyh.mei.source.script.ScriptNetworkPolicy
 import java.io.File
 import java.net.URI
@@ -36,6 +37,7 @@ import kotlinx.coroutines.withContext
 
 private val legacyWebProfile = Regex("meilox-source-(?:session|tmp)-[0-9a-f]{64}")
 private val currentWebProfile = Regex("meilox-source-web-([0-9a-f]{64})-([0-9a-f-]{36})")
+private val loginWebProfile = Regex("meilox-source-login-[0-9a-f-]{36}")
 private val sourceWebCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private var sourceWebProfilesPruned = false
 
@@ -105,22 +107,26 @@ private fun deleteWebProfile(store: ProfileStore, name: String) {
     try { store.deleteProfile(name) }
     catch (_: IllegalStateException) {
         // An attached WebView can hold a retired profile until shutdown. Drop its cookies now.
-        store.getProfile(name)?.cookieManager?.removeAllCookies(null)
+        store.getProfile(name)?.let { profile ->
+            profile.cookieManager.removeAllCookies(null)
+            if (loginWebProfile.matches(name)) profile.webStorage.deleteAllData()
+        }
     }
 }
 
-internal fun createSourceWebProfile(context: Context, name: String): Profile {
+internal fun createSourceWebProfile(context: Context, name: String, browserProfileName: String = name): Profile {
     check(Looper.myLooper() == Looper.getMainLooper())
     check(SourceWebProfiles.active(context, name)) { "Source web session ended" }
+    check(browserProfileName == name || loginWebProfile.matches(browserProfileName))
     val store = ProfileStore.getInstance()
     if (!sourceWebProfilesPruned) {
         sourceWebProfilesPruned = true
         store.allProfileNames.filter { previous ->
-            legacyWebProfile.matches(previous) ||
+            legacyWebProfile.matches(previous) || loginWebProfile.matches(previous) ||
                 currentWebProfile.matches(previous) && !SourceWebProfiles.active(context, previous)
         }.forEach { previous -> runCatching { deleteWebProfile(store, previous) } }
     }
-    return store.getOrCreateProfile(name)
+    return store.getOrCreateProfile(browserProfileName)
 }
 
 /** Closing an ordinary page preserves cookies for the next page in the same source session. */
@@ -210,9 +216,18 @@ class SourceWebEffects(private val context: Context) {
 class SourceWebRequest internal constructor(
     internal val recipe: SourceWebRecipe,
     internal val scope: SourceEffectScope,
-    internal val owner: SourceWebOwner,
+    owner: SourceWebOwner,
     internal val profileName: String,
 ) {
+    internal val browserProfileName = if (recipe.auth && BundledSourceProvisioner.isNeteaseWebLogin(
+            scope.providerId, scope.instanceId, scope.feature, scope.action)) {
+        "meilox-source-login-${UUID.randomUUID()}"
+    } else profileName
+    // The login attempt starts with neither the previous account's cookies nor its bridge identity.
+    internal val owner = if (browserProfileName == profileName) owner else SourceWebOwner(
+        approvedDomains = owner.approvedDomains, sdkNamespace = owner.sdkNamespace, features = owner.features,
+        navigate = owner.navigate, login = owner.login,
+    )
     internal val result = CompletableDeferred<SourceHostEffectResult>()
     private val disposed = AtomicBoolean(false)
     private var release: (() -> Unit)? = null
@@ -232,9 +247,15 @@ class SourceWebRequest internal constructor(
     internal fun dispose() {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (disposed.compareAndSet(false, true)) {
-            release?.invoke()
-            release = null
-            result.cancel()
+            try {
+                release?.invoke()
+            } finally {
+                release = null
+                if (browserProfileName != profileName) runCatching {
+                    deleteWebProfile(ProfileStore.getInstance(), browserProfileName)
+                }
+                result.cancel()
+            }
         }
     }
 
