@@ -82,6 +82,8 @@ class SourceUpdatesTest {
         }}"""
 
         assertEquals(listOf(listing), CompatibilityMarketIndex.parse(index(listing)))
+        assertFalse(listing.isOfficial)
+        assertTrue(listing.copy(repository = "https://github.com/mEiLoX/Script-Collection").isOfficial)
         assertEquals("https://raw.githubusercontent.com/Owner/Fixture/${listing.revision}/dist/fixture.js", listing.url)
         assertTrue(listing.packageId.matches(Regex("compat\\.musicfree\\.[a-f0-9]{40}")))
         val updated = listing.copy(version = "2.0.0", revision = "c".repeat(40), sha256 = "d".repeat(64))
@@ -162,28 +164,54 @@ class SourceUpdatesTest {
     }
 
     @Test
-    fun onlyTheCanonicalPublisherAndPackagePathCanBeOfficial() {
-        val qq = SourceMarketEntry(
-            "org.meilox.qqmusic", "qqmusic", "QQ Music", "0.4.0",
-            "https://github.com/MeiloX/MeiloX-QQMusic-Source",
-            "https://raw.githubusercontent.com/MeiloX/MeiloX-QQMusic-Source/${"a".repeat(40)}/qq-music.meisource",
-            "b".repeat(64), 2,
+    fun officialMarketSourcesFollowTheGitHubRepositoryOwner() {
+        val kugou = entry.copy(packageId = "org.meilox.kugou", providerId = "kugou", packagePath = "kugou.meisource",
+            repository = "https://github.com/MeiloX/MeiloX-Kugou-Source",
+            packageUrl = "https://raw.githubusercontent.com/MeiloX/MeiloX-Kugou-Source/HEAD/kugou.meisource")
+        SourceMarketIndex.validate(kugou)
+        assertTrue(kugou.isOfficial)
+
+        val externalId = entry.copy(packageId = "another.publisher.plugin", providerId = "other.plugin",
+            repository = "https://github.com/mEiLoX/Collection", packagePath = "plugins/music/new.meisource",
+            packageUrl = "https://raw.githubusercontent.com/mEiLoX/Collection/HEAD/plugins/music/new.meisource")
+        SourceMarketIndex.validate(externalId)
+        assertTrue(externalId.isOfficial)
+        for (foreign in listOf("https://github.com/MeiloX-Community/Collection", "https://github.com/Another/MeiloX",
+            "https://github.com/Another/MeiloX-Kugou-Source", "https://github.com/NEORUAA/Collection",
+            "https://github.com/MeıloX/Collection", "https://github.com.evil.test/MeiloX/Collection",
+            "https://github.com/MeiloX/Collection/tree/main", "https://github.com/MeiloX/..",
+            "https://github.com/MeiloX/Collection.git")) {
+            assertFalse(foreign, kugou.copy(repository = foreign).isOfficial)
+            assertEquals(foreign, externalId.canonicalOrigin(foreign))
+        }
+        val other = "https://github.com/MeiloX/Another-Plugin"
+        assertEquals(other, externalId.canonicalOrigin(other))
+        assertNull(externalId.canonicalOrigin(null))
+    }
+
+    @Test
+    fun onlyTheTransferredNeteaseAndQqPackagesInheritTheirPreviousOrigin() {
+        val transferred = listOf(
+            listing.copy(packageId = "org.meilox.source.netease", providerId = "netease", packagePath = "netease.meisource",
+                repository = "https://github.com/MeiloX/MeiloX-Netease-Source"),
+            listing.copy(packageId = "org.meilox.qqmusic", providerId = "qqmusic", packagePath = "qq-music.meisource",
+                repository = "https://github.com/MeiloX/MeiloX-QQMusic-Source"),
         )
-        SourceMarketIndex.validate(qq)
-        assertTrue(qq.isOfficial)
-        val legacy = SourceMarketListing(qq.packageId, qq.providerId, qq.name,
-            "https://github.com/NEORUAA/MeiloX-QQMusic-Source", qq.packagePath, qq.apiVersion)
-        assertEquals(qq.repository, SourceMarketIndex.parse(json(legacy)).single().repository)
-        assertEquals(qq.repository, qq.canonicalOrigin(legacy.repository))
-        assertNull(qq.canonicalOrigin(null))
-        assertEquals("https://github.com/Other/Source", qq.canonicalOrigin("https://github.com/Other/Source"))
-        assertEquals(legacy.repository, qq.copy(packagePath = "other.meisource").canonicalOrigin(legacy.repository))
-        val other = legacy.copy(packagePath = "other.meisource")
-        assertEquals(other, SourceMarketIndex.parse(json(other)).single())
-        assertFalse(qq.copy(repository = "https://github.com/Another/MeiloX-QQMusic-Source").isOfficial)
-        assertFalse(qq.copy(providerId = "qqmusic.other").isOfficial)
-        assertFalse(qq.copy(packagePath = "dist/qq-music.meisource").isOfficial)
-        assertFalse(qq.copy(packageId = "org.meilox.qqmusic.fork").isOfficial)
+        for (current in transferred) {
+            val old = current.copy(repository = current.repository.replace("/MeiloX/", "/NEORUAA/").lowercase())
+            assertEquals(current, SourceMarketIndex.parse(json(old)).single())
+            val installed = entry.copy(packageId = current.packageId, providerId = current.providerId,
+                repository = current.repository, packagePath = current.packagePath)
+            assertEquals(current.repository, installed.canonicalOrigin(old.repository))
+            for (different in listOf(old.copy(packageId = "other.plugin"), old.copy(providerId = "other.provider"),
+                old.copy(packagePath = "other.meisource"), old.copy(repository = old.repository + "-fork"))) {
+                assertEquals(different, SourceMarketIndex.parse(json(different)).single())
+                val destination = installed.copy(packageId = different.packageId, providerId = different.providerId,
+                    packagePath = different.packagePath)
+                assertTrue(destination.isOfficial)
+                assertEquals(different.repository, destination.canonicalOrigin(different.repository))
+            }
+        }
     }
 
     @Test

@@ -131,45 +131,44 @@ fun SourceManagementScreen(
             GlasmioGroupedList { GlasmioListRow(startupError!!, onClick = viewModel::reload) }
         }
         if (market) {
-            val (official, thirdParty) = updateState.items.partition { it.entry.isOfficial }
             if (marketRefreshFailed && !refreshing) item("source-market-load-error") {
                 GlasmioGroupedList {
                     GlasmioListRow(stringResource(R.string.source_market_partial), showDisclosure = false, onClick = viewModel::refreshMarket)
                 }
-            } else if (official.isEmpty() && thirdParty.isEmpty() && compatibilityMarket.isEmpty()) item("source-market-empty") {
+            } else if (updateState.items.isEmpty() && compatibilityMarket.isEmpty()) item("source-market-empty") {
                 if (working || refreshing) Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     MeiloXProgressIndicator()
                 } else GlasmioGroupedList {
                     GlasmioListRow(stringResource(R.string.source_market_empty), showDisclosure = false)
                 }
             }
-            if (official.isNotEmpty()) item("source-market-official") {
-                SourceMarketGroup(stringResource(R.string.source_market_official)) {
-                    official.forEach { item ->
-                        PackagedSourceMarketRow(item, updateState.busyPackageId, working, viewModel)
-                    }
-                }
-            }
-            if (thirdParty.isNotEmpty() || compatibilityMarket.isNotEmpty()) item("source-market-third-party") {
-                SourceMarketGroup(stringResource(R.string.source_market_third_party)) {
-                    thirdParty.forEach { item ->
-                        PackagedSourceMarketRow(item, updateState.busyPackageId, working, viewModel)
-                    }
-                    compatibilityMarket.forEach { item ->
-                        val entry = item.entry
-                        val installedId = item.installedPackageId
-                        SourceMarketRow(
-                            title = entry.name,
-                            subtitle = listOfNotNull(compatibilityBrand(entry.format), entry.version).joinToString(" · "),
-                            installed = installedId != null,
-                            updateAvailable = item.updateAvailable,
-                            enabled = !busy,
-                            processing = preparingCompatibilityId == entry.id,
-                            onClick = {
-                                if (item.updateAvailable || installedId == null) viewModel.prepareCompatibilityMarketInstall(entry.id)
-                                else Screen.SourcePluginSettings.navigate(nav) { addPath(Uri.encode(installedId)) }
-                            },
-                        )
+            val packaged = updateState.items.groupBy { it.entry.isOfficial }
+            val compatible = compatibilityMarket.groupBy { it.entry.isOfficial }
+            for (official in listOf(true, false)) {
+                val sources = packaged[official].orEmpty()
+                val scripts = compatible[official].orEmpty()
+                if (sources.isEmpty() && scripts.isEmpty()) continue
+                item(if (official) "source-market-official" else "source-market-third-party") {
+                    SourceMarketGroup(stringResource(if (official) R.string.source_market_official else R.string.source_market_third_party)) {
+                        sources.forEach { item ->
+                            PackagedSourceMarketRow(item, updateState.busyPackageId, working, viewModel)
+                        }
+                        scripts.forEach { item ->
+                            val entry = item.entry
+                            val installedId = item.installedPackageId
+                            SourceMarketRow(
+                                title = entry.name,
+                                subtitle = listOfNotNull(compatibilityBrand(entry.format), entry.version).joinToString(" · "),
+                                installed = installedId != null,
+                                updateAvailable = item.updateAvailable,
+                                enabled = !busy,
+                                processing = preparingCompatibilityId == entry.id,
+                                onClick = {
+                                    if (item.updateAvailable || installedId == null) viewModel.prepareCompatibilityMarketInstall(entry.id)
+                                    else Screen.SourcePluginSettings.navigate(nav) { addPath(Uri.encode(installedId)) }
+                                },
+                            )
+                        }
                     }
                 }
             }
