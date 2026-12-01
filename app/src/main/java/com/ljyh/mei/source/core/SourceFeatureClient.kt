@@ -66,8 +66,10 @@ class BoundSourceFeatures internal constructor(
     internal fun sameSession(other: BoundSourceFeatures): Boolean =
         owner === other.owner && version == other.version && revision == other.revision
 
-    fun supports(feature: String, action: String): Boolean =
-        action in (owner as? SourceFeatureCapability)?.features?.get(feature).orEmpty()
+    internal val features: Map<String, Set<String>> get() = (owner as? SourceFeatureCapability)?.features.orEmpty()
+    internal val featureRoutes: Set<String> get() = (owner as? FeatureContribution)?.featureRoutes.orEmpty()
+
+    fun supports(feature: String, action: String): Boolean = action in features[feature].orEmpty()
 
     suspend fun login(action: String) {
         val result = invoke("login", action, allowSessionChange = true)

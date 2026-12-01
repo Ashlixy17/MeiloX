@@ -56,6 +56,7 @@ import androidx.media3.common.util.UnstableApi
 import coil3.compose.AsyncImage
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.R
+import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.shared.OnlineAccountDetail as AccountDetail
 import com.ljyh.mei.data.model.melox.AccountConnectionType
 import com.ljyh.mei.source.shared.OnlineAccountPlaylist as AccountPlaylist
@@ -111,8 +112,30 @@ data class AccountHomeState(
     val loading: Boolean = true,
     val error: String? = null,
     val listeningSummary: ListeningStatsSummary? = null,
-    val summaryLoading: Boolean = true,
+    val summaryLoading: Boolean = false,
+    val hasListeningSummary: Boolean = false,
+    val hasPlaylists: Boolean = false,
+    val destinations: Set<Screen> = emptySet(),
 )
+
+internal fun accountDestinations(
+    providerId: String,
+    featureRoutes: Set<String>,
+    features: Map<String, Set<String>>,
+): Set<Screen> = buildSet {
+    val account = features["account"].orEmpty()
+    val security = features["security"].orEmpty()
+    val stats = features["stats"].orEmpty()
+    if (Screen.AccountHome.route in featureRoutes && "accountProfile" in account) add(Screen.AccountHome)
+    if (Screen.AccountConnections.route in featureRoutes && "accountConnections" in account) add(Screen.AccountConnections)
+    if (Screen.AccountSecurity.route in featureRoutes && "summary" in security) add(Screen.AccountSecurity)
+    // Earlier NetEase manifests expose the musician action through account/security.
+    if ("musician" in security && (Screen.NeteaseMusician.route in featureRoutes ||
+            providerId == ProviderIds.NETEASE && Screen.AccountSecurity.route in featureRoutes)) add(Screen.NeteaseMusician)
+    if (Screen.AccountListeningRank.route in featureRoutes && "userPlayRecords" in stats) add(Screen.AccountListeningRank)
+    if (Screen.ListeningStats.route in featureRoutes &&
+        stats.containsAll(listOf("listeningStatsSummary", "listeningStatsReport", "listeningStatsYears"))) add(Screen.ListeningStats)
+}
 
 @HiltViewModel
 class AccountHomeViewModel @Inject constructor(
@@ -138,27 +161,41 @@ class AccountHomeViewModel @Inject constructor(
     fun refresh() {
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
-            _state.value = _state.value.copy(loading = true, summaryLoading = true, error = null)
+            _state.value = _state.value.copy(loading = true, summaryLoading = _state.value.hasListeningSummary, error = null)
             try {
+                val source = repository.features()
                 val profile = repository.accountProfile()
+                val hasPlaylists = source.supports("account", "accountPlaylists")
+                val hasListeningSummary = source.supports("stats", "listeningStatsSummary")
                 coroutineScope {
-                    val detail = async { runCatching { repository.accountDetail(profile.id) }.getOrNull() }
-                    val playlists = async { runCatching { repository.accountPlaylists(profile.id) }.getOrDefault(emptyList()) }
-                    val listeningSummary = async { runCatching { repository.listeningStatsSummary() } }
+                    val detail = if (source.supports("account", "accountDetail")) async {
+                        runCatching { repository.accountDetail(profile.id) }.getOrNull()
+                    } else null
+                    val playlists = if (hasPlaylists) async {
+                        runCatching { repository.accountPlaylists(profile.id) }.getOrDefault(emptyList())
+                    } else null
+                    val listeningSummary = if (hasListeningSummary) async {
+                        runCatching { repository.listeningStatsSummary() }.getOrNull()
+                    } else null
                     val account = AccountHomeState(
                         profile = profile,
-                        detail = detail.await(),
-                        playlists = playlists.await(),
+                        detail = detail?.await(),
+                        playlists = playlists?.await().orEmpty(),
                         loading = false,
                         listeningSummary = _state.value.listeningSummary.takeIf { _state.value.profile?.id == profile.id },
+                        summaryLoading = hasListeningSummary,
+                        hasListeningSummary = hasListeningSummary,
+                        hasPlaylists = hasPlaylists,
+                        destinations = accountDestinations(source.providerId, source.featureRoutes, source.features),
                     )
                     ensureActive()
-                    repository.features().ensureCurrent()
+                    source.ensureCurrent()
                     _state.value = account
+                    if (listeningSummary == null) return@coroutineScope
                     val summary = listeningSummary.await()
-                    ensureActive()
+                    source.ensureCurrent()
                     _state.value = account.copy(
-                        listeningSummary = summary.getOrNull() ?: account.listeningSummary,
+                        listeningSummary = summary ?: account.listeningSummary,
                         summaryLoading = false,
                     )
                 }
@@ -195,10 +232,7 @@ fun AccountHomeScreen(viewModel: AccountHomeViewModel = hiltViewModel()) {
                 Box(Modifier.padding(top = 10.dp)) {
                     AccountHero(
                         profile = displayedProfile,
-                        detail = state.detail,
-                        playlistCount = state.playlists.size,
-                        listeningSummary = state.listeningSummary,
-                        summaryLoading = state.summaryLoading,
+                        state = state,
                         onListeningStats = { Screen.ListeningStats.navigate(navController) { addQuery("providerId", displayedProfile.providerId) } },
                         onConnections = { type ->
                             Screen.AccountConnections.navigate(navController) {
@@ -216,21 +250,24 @@ fun AccountHomeScreen(viewModel: AccountHomeViewModel = hiltViewModel()) {
                     )
                 }
             }
-            item {
+            val hasMusician = Screen.NeteaseMusician in state.destinations
+            val hasSecurity = Screen.AccountSecurity in state.destinations
+            if (hasMusician || hasSecurity) item {
                 GlasmioGroupedList(Modifier.padding(top = 10.dp)) {
-                    GlasmioListRow(
+                    if (hasMusician) GlasmioListRow(
                         title = stringResource(R.string.netease_musician),
                         systemName = "mic",
                         onClick = { Screen.NeteaseMusician.navigate(navController) { addQuery("providerId", displayedProfile.providerId) } },
                     )
-                    GlasmioListRow(
+                    if (hasSecurity) GlasmioListRow(
                         title = stringResource(R.string.account_security),
                         systemName = "shield",
+                        showTopSeparator = hasMusician,
                         onClick = { Screen.AccountSecurity.navigate(navController) { addQuery("providerId", displayedProfile.providerId) } },
                     )
                 }
             }
-            item {
+            if (state.hasPlaylists) item {
                 Text(
                     stringResource(R.string.account_playlists, state.playlists.size),
                     style = MaterialTheme.typography.titleLarge,
@@ -296,10 +333,7 @@ fun AccountHomeScreen(viewModel: AccountHomeViewModel = hiltViewModel()) {
 @Composable
 private fun AccountHero(
     profile: AccountProfile,
-    detail: AccountDetail?,
-    playlistCount: Int,
-    listeningSummary: ListeningStatsSummary?,
-    summaryLoading: Boolean,
+    state: AccountHomeState,
     onListeningStats: () -> Unit,
     onConnections: (AccountConnectionType) -> Unit,
     onRankings: () -> Unit,
@@ -329,23 +363,25 @@ private fun AccountHero(
                 profile.signature?.takeIf(String::isNotBlank)?.let {
                     Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 3)
                 }
-                detail?.let {
-                    Text(
-                        stringResource(
-                            R.string.listening_account_level_summary,
-                            it.level,
-                            it.listenSongs?.let { count -> NumberFormat.getIntegerInstance().format(count) } ?: "—",
-                        ),
+                state.detail?.let { detail ->
+                    val songs = detail.listenSongs?.let { NumberFormat.getIntegerInstance().format(it) }
+                    val text = when {
+                        detail.level != null -> stringResource(R.string.listening_account_level_summary, detail.level, songs ?: "—")
+                        songs != null -> stringResource(R.string.listening_stats_year_songs, songs)
+                        else -> null
+                    }
+                    if (text != null) Text(
+                        text,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (state.hasListeningSummary) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SfIcon(SfSymbol.Clock, null, size = 14.dp, tint = LocalGlassColors.current.secondaryContent)
                     Text(
                         stringResource(R.string.listening_stats_total) + " " +
-                            (listeningSummary?.let { listeningDuration(it.totalSeconds / 60, it.totalSeconds > 0) }
-                                ?: if (summaryLoading) "—" else stringResource(R.string.listening_stats_load_failed)),
+                            (state.listeningSummary?.let { listeningDuration(it.totalSeconds / 60, it.totalSeconds > 0) }
+                                ?: if (state.summaryLoading) "—" else stringResource(R.string.listening_stats_load_failed)),
                         style = MaterialTheme.typography.bodyMedium,
                         color = LocalGlassColors.current.secondaryContent,
                     )
@@ -361,26 +397,26 @@ private fun AccountHero(
                     profile.follows,
                     stringResource(R.string.account_follows),
                     Modifier.weight(1f),
-                    onClick = { onConnections(AccountConnectionType.Following) },
+                    onClick = if (Screen.AccountConnections in state.destinations) ({ onConnections(AccountConnectionType.Following) }) else null,
                 )
                 AccountMetric(
                     profile.followers,
                     stringResource(R.string.account_followers),
                     Modifier.weight(1f),
-                    onClick = { onConnections(AccountConnectionType.Followers) },
+                    onClick = if (Screen.AccountConnections in state.destinations) ({ onConnections(AccountConnectionType.Followers) }) else null,
                 )
                 AccountMetric(
-                    profile.playlistCount ?: playlistCount,
+                    profile.playlistCount ?: state.playlists.size.takeIf { state.hasPlaylists },
                     stringResource(R.string.account_playlist_metric),
                     Modifier.weight(1f),
                 )
             }
-            GlasmioListRow(
+            if (Screen.ListeningStats in state.destinations) GlasmioListRow(
                 title = stringResource(R.string.listening_stats_entry),
                 systemName = "clock",
                 onClick = onListeningStats,
             )
-            GlasmioListRow(
+            if (Screen.AccountListeningRank in state.destinations) GlasmioListRow(
                 title = stringResource(R.string.account_listening_rank),
                 systemName = "chart.bar.xaxis",
                 onClick = onRankings,
@@ -481,7 +517,8 @@ class ListeningRankViewModel @Inject constructor(
             val summary = async {
                 runCatching {
                     if (!force && totalSongsCache.containsKey(userId)) totalSongsCache[userId]
-                    else repository.accountDetail(userId).listenSongs
+                    else if (repository.features().supports("account", "accountDetail")) repository.accountDetail(userId).listenSongs
+                    else null
                 }
             }
             val records = runCatching {

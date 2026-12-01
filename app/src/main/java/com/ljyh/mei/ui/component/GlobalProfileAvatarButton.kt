@@ -31,6 +31,7 @@ import com.ljyh.mei.ui.navigation.meiloxHeaderAction
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderAction
 import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.SourceErrorCode
+import com.ljyh.mei.ui.screen.account.accountDestinations
 import com.ljyh.mei.ui.screen.source.SourceProfileState
 import com.ljyh.mei.ui.screen.source.SourceProfileViewModel
 import com.ljyh.mei.ui.screen.source.LibraryShareArtwork
@@ -100,7 +101,8 @@ internal fun sourceProfileClick(viewModel: SourceProfileViewModel, providerId: S
 }
 
 internal fun sourceProfileFeatureScreen(profile: SourceProfileState): Screen? = when {
-    profile.account != null && "account/home" in profile.featureRoutes -> Screen.AccountHome
+    profile.account != null && Screen.AccountHome in
+        accountDestinations(profile.providerId, profile.featureRoutes, profile.features) -> Screen.AccountHome
     profile.account == null && !profile.loading &&
         (profile.error == null || profile.error == SourceErrorCode.AUTH_REQUIRED || profile.error == SourceErrorCode.AUTH_EXPIRED) &&
         "account/login" in profile.featureRoutes &&

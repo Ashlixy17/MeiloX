@@ -48,6 +48,7 @@ import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.data.network.NeteaseSessionType
+import com.ljyh.mei.ui.screen.account.accountDestinations
 import com.ljyh.mei.ui.screen.account.rememberNeteaseSessionType
 import androidx.compose.ui.draw.alpha
 
@@ -130,11 +131,10 @@ private fun SourceSettingsAccountGroup(profile: com.ljyh.mei.ui.screen.source.So
         if (profile.account == null) {
             SettingsEntry(profile.providerName, "person.crop.circle", false, openAccount)
         } else {
-            SettingsEntry(profile.account.displayName.ifBlank { stringResource(R.string.account_home) }, "person.crop.circle", false) {
-                open(Screen.AccountHome)
-            }
-            if ("musician" in profile.features["security"].orEmpty()) SettingsEntry(stringResource(R.string.netease_musician), "mic") { open(Screen.NeteaseMusician) }
-            if ("account/security" in profile.featureRoutes) SettingsEntry(stringResource(R.string.account_security), "shield") { open(Screen.AccountSecurity) }
+            val destinations = accountDestinations(profile.providerId, profile.featureRoutes, profile.features)
+            SettingsEntry(profile.account.displayName.ifBlank { stringResource(R.string.account_home) }, "person.crop.circle", false, openAccount)
+            if (Screen.NeteaseMusician in destinations) SettingsEntry(stringResource(R.string.netease_musician), "mic") { open(Screen.NeteaseMusician) }
+            if (Screen.AccountSecurity in destinations) SettingsEntry(stringResource(R.string.account_security), "shield") { open(Screen.AccountSecurity) }
             if ((sessionType == NeteaseSessionType.Mobile || sessionType == NeteaseSessionType.Web) &&
                 "preparePcQrLoginSecurity" in profile.features["login"].orEmpty()) {
                 val canAuthorize = sessionType == NeteaseSessionType.Mobile

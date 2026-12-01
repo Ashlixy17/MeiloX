@@ -39,6 +39,7 @@ import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.screen.NavigationBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import com.ljyh.mei.ui.screen.account.accountDestinations
 import com.ljyh.mei.ui.screen.account.observedAccountRevision
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.structuralEqualityPolicy
@@ -686,8 +687,7 @@ fun SourceLibraryScreen(
     val hasHistory = preferences?.get(ListeningHistoryEnabledKey) != false
     val sourceFeatures = (provider as? SourceFeatureCapability)?.features.orEmpty()
     val hasRadio = "personalRadio" in sourceFeatures["discovery"].orEmpty()
-    val hasListeningRank = "userPlayRecords" in sourceFeatures["stats"].orEmpty() &&
-        "accountDetail" in sourceFeatures["account"].orEmpty()
+    val hasListeningRank = Screen.AccountListeningRank in accountDestinations(selectedId, featureRoutes, sourceFeatures)
     val player = LocalPlayerConnection.current
     val overviewPages = remember(corePages, style, hasPodcasts, hasCloud, hasHistory) {
         LibraryPage.entries.filter { it in corePages ||
