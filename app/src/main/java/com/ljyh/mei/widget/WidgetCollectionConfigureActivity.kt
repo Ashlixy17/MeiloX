@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,6 +45,7 @@ import com.ljyh.mei.source.api.SourceCapability
 import com.ljyh.mei.source.api.SourceItem
 import com.ljyh.mei.source.core.SourcePreferences
 import com.ljyh.mei.source.core.SourceRouter
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.screen.main.library.component.groupedLazyItems
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.neoruaa.glasmio.core.IosTypography
@@ -213,10 +213,9 @@ private fun WidgetCollectionConfigureActivity.CollectionPicker(
                     Modifier.fillMaxWidth().padding(vertical = 48.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(24.dp),
+                    MeiloXProgressIndicator(
+                        size = 24.dp,
                         color = LocalGlassColors.current.accent,
-                        strokeWidth = 2.dp,
                     )
                 }
             }

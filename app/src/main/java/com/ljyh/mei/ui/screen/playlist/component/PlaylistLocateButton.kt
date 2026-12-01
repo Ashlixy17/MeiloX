@@ -8,9 +8,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -42,6 +40,7 @@ import android.graphics.Shader
 import kotlin.math.roundToInt
 import com.ljyh.mei.R
 import com.ljyh.mei.source.api.TrackRef
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.sheet.LocalMiniPlayerVerticalOffset
 import com.ljyh.mei.ui.component.sheet.LocalMiniPlayerSearchBounds
 import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
@@ -299,7 +298,7 @@ private fun PlaylistLocateButtonChrome(
             ) {
                 CompositionLocalProvider(LocalSfToolbarSymbols provides true) {
                     if (registration.locating) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        MeiloXProgressIndicator(size = 18.dp)
                     } else {
                         SfIcon("scope", stringResource(R.string.playlist_locate_current_track))
                     }

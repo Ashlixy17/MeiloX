@@ -1,6 +1,7 @@
 package com.ljyh.mei.ui.screen.account
 
 import com.ljyh.mei.ui.component.AutomaticPagination
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.sheet.MeiloXBottomSheet
 import com.ljyh.mei.ui.component.sheet.rememberMeiloXSheetDismissal
 import com.ljyh.mei.ui.component.utils.rememberAlertContent
@@ -18,7 +19,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,7 +56,7 @@ import java.util.Date
 
 @Composable
 internal fun AccountFeatureLoading() {
-    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { MeiloXProgressIndicator() }
 }
 
 @Composable

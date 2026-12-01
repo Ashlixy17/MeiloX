@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.screen.account
 
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.sheet.MeiloXBottomSheet
 import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
 import com.ljyh.mei.ui.component.sheet.rememberMeiloXSheetScrollEdge
@@ -29,7 +30,6 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -172,7 +172,7 @@ fun NeteaseWebLoginScreen(viewModel: NeteaseLoginViewModel = hiltViewModel()) {
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            if (!detected && !failed) CircularProgressIndicator(Modifier.align(Alignment.Center))
+            if (!detected && !failed) MeiloXProgressIndicator(Modifier.align(Alignment.Center))
             if (failed) GlasmioButton(
                 onClick = { failed = false; attempt++ },
                 modifier = Modifier.align(Alignment.Center),
@@ -358,10 +358,9 @@ private fun NeteaseCookieLoginSheet(
                 emphasis = GlassEmphasis.Prominent,
             ) {
                 if (isSubmitting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
+                    MeiloXProgressIndicator(
+                        size = 18.dp,
                         color = LocalContentColor.current,
-                        strokeWidth = 2.dp,
                     )
                     Spacer(Modifier.width(8.dp))
                 }

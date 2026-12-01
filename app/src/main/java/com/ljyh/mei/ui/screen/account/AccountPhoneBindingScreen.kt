@@ -11,13 +11,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +35,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.ljyh.mei.R
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
 import io.github.neoruaa.glasmio.core.IosTypography
@@ -93,7 +92,7 @@ internal fun AccountPhoneBindingScreen(
             ) {
                 when {
                     state.requiresLogin -> GlasmioButton(onLogin) { Text(stringResource(R.string.netease_login)) }
-                    state.loading || error == null -> CircularProgressIndicator(color = colors.accent)
+                    state.loading || error == null -> MeiloXProgressIndicator(color = colors.accent)
                     else -> {
                         Text(error, style = IosTypography.subheadline, color = colors.destructive)
                         GlasmioButton(onRetry) { Text(stringResource(R.string.retry)) }
@@ -251,10 +250,10 @@ private fun PhoneBindingSubmit(label: String, enabled: Boolean, submitting: Bool
         size = GlasmioButtonSize.Large,
         emphasis = GlassEmphasis.Prominent,
     ) {
-        if (submitting) CircularProgressIndicator(
-            modifier = Modifier.padding(end = 8.dp).size(18.dp),
+        if (submitting) MeiloXProgressIndicator(
+            modifier = Modifier.padding(end = 8.dp),
+            size = 18.dp,
             color = LocalContentColor.current,
-            strokeWidth = 2.dp,
         )
         Text(label)
     }

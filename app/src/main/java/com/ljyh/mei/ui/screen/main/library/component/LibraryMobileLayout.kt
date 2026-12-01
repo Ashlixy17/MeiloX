@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.screen.main.library.component
 
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.item.TrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.rememberTrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.trackPressViewport
@@ -35,7 +36,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.material3.HorizontalDivider
@@ -415,7 +415,7 @@ fun LibraryMobileLayout(
                                         Modifier.fillMaxWidth().height(120.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        CircularProgressIndicator()
+                                        MeiloXProgressIndicator()
                                     }
                                 }
                             } else if (!hasSongs && (likedSongsError != null || refresh is LoadState.Error)) {
@@ -676,7 +676,7 @@ private fun LazyListScope.collectionPagingFooter(
 private fun CollectionFooter(loading: Boolean, onRetry: () -> Unit) {
     if (loading) {
         Box(Modifier.fillMaxWidth().height(88.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = LocalGlassColors.current.accent)
+            MeiloXProgressIndicator(color = LocalGlassColors.current.accent)
         }
     } else {
         GlasmioGroupedList {
@@ -834,7 +834,7 @@ internal fun LazyListScope.libraryCloudItems(
         state.isLoading && state.page == null -> item(key = "library-cloud-loading") {
             Box(Modifier.fillMaxWidth()) {
                 Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    MeiloXProgressIndicator()
                 }
             }
         }
@@ -893,7 +893,7 @@ internal fun LazyListScope.libraryHistoryItems(
     if (state.isRefreshing && state.items.isEmpty()) {
         item(key = "library-history-loading") {
             Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                MeiloXProgressIndicator()
             }
         }
     } else if (visibleHistory.isEmpty()) {

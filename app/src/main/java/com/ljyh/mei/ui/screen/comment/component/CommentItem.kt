@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,6 +45,7 @@ import com.ljyh.mei.data.network.Resource
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.icons.SfIcon
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.screen.comment.CommentLikeState
 import com.ljyh.mei.ui.screen.comment.CommentReplyTarget
 import java.text.NumberFormat
@@ -99,9 +99,9 @@ fun CommentItem(
                     },
             ) {
                 when (floorComments) {
-                    Resource.Loading -> CircularProgressIndicator(
-                        modifier = Modifier.padding(16.dp).size(16.dp),
-                        strokeWidth = 1.5.dp,
+                    Resource.Loading -> MeiloXProgressIndicator(
+                        modifier = Modifier.padding(16.dp),
+                        size = 16.dp,
                         color = colors.secondaryContent,
                     )
                     is Resource.Success -> floorComments.data.forEach { floor ->
@@ -185,7 +185,7 @@ internal fun CommentActions(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (isPending) {
-                CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 1.5.dp, color = colors.secondaryContent)
+                MeiloXProgressIndicator(size = 15.dp, color = colors.secondaryContent)
             } else {
                 SfIcon(
                     if (state.liked) "heart.fill" else "heart",

@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.screen.source
 
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.item.TrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.rememberTrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.trackPressViewport
@@ -76,7 +77,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -1285,7 +1285,7 @@ private fun LazyListScope.sourceBrowseStatus(
 @Composable
 private fun SourceBrowseLoading() {
     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(modifier = Modifier.size(24.dp), color = LocalGlassColors.current.accent, strokeWidth = 2.dp)
+        MeiloXProgressIndicator(size = 24.dp, color = LocalGlassColors.current.accent)
     }
 }
 

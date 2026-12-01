@@ -135,11 +135,7 @@ git clone https://github.com/NEORUAA/Glasmio.git ../Glasmio
 ./gradlew :app:assembleDebug
 ```
 
-需要使用最新已发布的 Maven 包时，可显式关闭源码替换：
-
-```sh
-./gradlew -Pglasmio.source=false -Pglasmio.version=0.1.3 :app:assembleDebug
-```
+已有同级仓库时，请先更新 Glasmio。使用 Maven 构件时，请通过 `-Pglasmio.source=false` 和 `-Pglasmio.version` 指定与该源码配套、包含 `GlasmioProgressIndicator` 的版本。
 
 Glasmio 的渲染器、导航视口绑定和 MiniPlayer 原生附件动画说明见
 [Glasmio 集成文档](docs/glasmio-integration.md)。

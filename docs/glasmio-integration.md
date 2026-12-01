@@ -1,8 +1,8 @@
 # Glasmio integration
 
-MeiloX uses the latest Glasmio default-branch source through the sibling source
-build described in the README. The November 29, 2026 component sync uses
-[Glasmio `7a2ef85`](https://github.com/NEORUAA/Glasmio/commit/7a2ef85c3f4db7b82a138d480dbe0525af8a98da).
+MeiloX builds against the sibling Glasmio checkout described in the README.
+Its loading indicators use the steady rotation from pull-to-refresh, exposed by
+`GlasmioProgressIndicator` in [Glasmio `58b9221`](https://github.com/NEORUAA/Glasmio/commit/58b92215a9188a281c6b248cc9fadd0b55ccb5e9).
 Recording, materials and effects use Glasmio's renderer and public API under
 `io.github.neoruaa.glasmio.glass.render`.
 Retained third-party code keeps its attribution.
@@ -19,7 +19,6 @@ current layout direction and display density. Each tab keeps its own page stack.
 Global Search keeps a separate stack and returns to the previous tab's current
 page when its root closes. Tab switches and sibling library categories fade.
 Reselecting the active tab in the bottom or top bar returns to its root.
-This integration requires Glasmio source at `7a2ef85` or a later compatible revision.
 
 Portrait detail pages keep the bottom tab bar. The temporary playlist locate
 button floats above the MiniPlayer without displacing the navigation. Search

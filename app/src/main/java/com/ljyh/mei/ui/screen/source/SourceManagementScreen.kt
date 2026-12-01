@@ -6,7 +6,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material3.Text
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -34,6 +33,7 @@ import com.ljyh.mei.source.script.PluginManifest
 import com.ljyh.mei.source.script.ScriptNetworkPolicy
 import com.ljyh.mei.source.update.SourceMarketItem
 import com.ljyh.mei.source.update.SourceUpdateReviewReason
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.MeiloXSwitch
 import com.ljyh.mei.ui.component.utils.rememberAlertContent
 import com.ljyh.mei.ui.local.LocalNavController
@@ -119,7 +119,7 @@ fun SourceManagementScreen(
                 onClick = if (market) viewModel::refreshMarket else viewModel::checkUpdates,
                 enabled = !working && !refreshing,
             ) {
-                if (refreshing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                if (refreshing) MeiloXProgressIndicator(size = 18.dp)
                 else SfIcon("arrow.clockwise", null)
             }) else emptyList()
         },
@@ -135,7 +135,7 @@ fun SourceManagementScreen(
                 }
             } else if (official.isEmpty() && thirdParty.isEmpty() && compatibilityMarket.isEmpty()) item("source-market-empty") {
                 if (working || refreshing) Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    MeiloXProgressIndicator()
                 } else GlasmioGroupedList {
                     GlasmioListRow(stringResource(R.string.source_market_empty), showDisclosure = false)
                 }
@@ -293,7 +293,7 @@ fun SourceManagementScreen(
                 item {
                     if (busy) {
                         Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
+                            MeiloXProgressIndicator()
                         }
                     } else GlasmioGroupedList {
                         GlasmioListRow(

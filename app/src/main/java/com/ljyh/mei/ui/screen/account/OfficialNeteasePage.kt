@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +27,7 @@ import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.core.ProviderRegistry
 import com.ljyh.mei.source.script.ScriptMusicProvider
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
@@ -112,7 +112,7 @@ fun OfficialNeteasePageScreen(page: OfficialNeteasePage, viewModel: OfficialSour
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
             if (requiresLogin) GlasmioButton(onClick = login) { Text(stringResource(R.string.netease_login)) }
             else if (failed) GlasmioButton(onClick = { failed = false; attempt++ }) { Text(stringResource(R.string.retry)) }
-            else CircularProgressIndicator()
+            else MeiloXProgressIndicator()
         }
     }
 }

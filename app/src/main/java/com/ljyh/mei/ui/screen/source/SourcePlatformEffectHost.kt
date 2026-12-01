@@ -13,7 +13,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -41,6 +40,7 @@ import com.ljyh.mei.source.platform.SourcePlatformRequest
 import com.ljyh.mei.ui.screen.account.PcQrCameraPreview
 import com.ljyh.mei.ui.screen.account.readPcQrImage
 import com.ljyh.mei.ui.screen.account.SourceSmsInstructions
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.sheet.MeiloXBottomSheet
 import com.ljyh.mei.ui.component.sheet.rememberMeiloXSheetDismissal
 import com.ljyh.mei.ui.component.sheet.rememberMeiloXSheetScrollEdge
@@ -164,7 +164,7 @@ private fun SourceAccountCaptchaAlert(request: SourcePlatformRequest?) {
                     onRelease = { it.closeChallenge() },
                 )
             }
-            if (loading) CircularProgressIndicator(Modifier.size(24.dp), color = LocalGlassColors.current.accent)
+            if (loading) MeiloXProgressIndicator(size = 24.dp, color = LocalGlassColors.current.accent)
         }
         if (request != null && !failed) Spacer(Modifier.height(12.dp))
     }

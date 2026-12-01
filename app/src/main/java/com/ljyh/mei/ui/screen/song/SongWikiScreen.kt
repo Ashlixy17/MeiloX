@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.screen.song
 
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.item.AlternateVersionSubtitle
 import com.ljyh.mei.ui.component.item.trackAlternateVersionAction
 
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -142,7 +142,7 @@ fun SongWikiScreen(
         when {
             state.isLoading -> item {
                 Box(Modifier.fillMaxWidth().padding(64.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    MeiloXProgressIndicator()
                 }
             }
             state.error != null -> item {

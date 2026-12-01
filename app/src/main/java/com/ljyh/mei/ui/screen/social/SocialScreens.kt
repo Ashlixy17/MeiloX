@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.derivedStateOf
@@ -66,6 +65,7 @@ import com.ljyh.mei.data.model.melox.ShareResourceKind
 import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.ui.component.AutomaticPagination
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import io.github.neoruaa.glasmio.ui.GlasmioButton
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
@@ -131,7 +131,7 @@ fun ConversationsScreen(
         },
     ) {
         if (state.isLoading && state.conversations.isEmpty()) {
-            item { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+            item { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { MeiloXProgressIndicator() } }
         }
         state.error?.let { error ->
             item { Text(error.ifBlank { stringResource(R.string.load_failed) }, color = MaterialTheme.colorScheme.error) }
@@ -176,7 +176,7 @@ fun ConversationsScreen(
                         AutomaticPagination(state.providerId to state.nextTime, viewModel::loadMore)
                     }
                     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(Modifier.size(24.dp))
+                        MeiloXProgressIndicator(size = 24.dp)
                     }
                 }
             }
@@ -375,7 +375,7 @@ fun MessageContactsScreen(viewModel: MessageContactsViewModel = hiltViewModel(),
         if (state.isLoading && state.contacts.isEmpty()) {
             item {
                 Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    MeiloXProgressIndicator()
                 }
             }
         }

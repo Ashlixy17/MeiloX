@@ -2,6 +2,7 @@ package com.ljyh.mei.ui.screen.podcast
 
 import android.net.Uri
 import com.ljyh.mei.ui.component.AutomaticPagination
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.home.homeArtworkBorder
 import com.ljyh.mei.ui.component.item.rememberTrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.FixedCardCaption
@@ -29,7 +30,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -633,7 +633,7 @@ fun PodcastDetailScreen(
 @Composable
 private fun InlineLoadingState() {
     Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator()
+        MeiloXProgressIndicator()
     }
 }
 
@@ -729,7 +729,7 @@ fun PodcastPaginationFooter(
             GlasmioButton(onClick = onLoadMore) { Text(stringResource(R.string.podcast_load_more)) }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                MeiloXProgressIndicator(size = 18.dp)
                 Spacer(Modifier.width(9.dp))
                 Text(
                     stringResource(R.string.podcast_loading_more),

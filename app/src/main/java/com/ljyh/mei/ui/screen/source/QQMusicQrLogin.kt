@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +41,7 @@ import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.platform.SourcePlatformRequest
 import com.ljyh.mei.source.platform.authorizeQQMusicQr
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
 import com.ljyh.mei.ui.navigation.MeiloXStandalonePageScope
 import io.github.neoruaa.glasmio.core.LocalGlassColors
@@ -93,7 +93,7 @@ internal fun QQMusicQrLogin(request: SourcePlatformRequest) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
                         val bitmap = image
                         if (bitmap == null) {
-                            CircularProgressIndicator()
+                            MeiloXProgressIndicator()
                         } else {
                             Image(
                                 painter = remember(bitmap) { BitmapPainter(bitmap.asImageBitmap(), filterQuality = FilterQuality.None) },

@@ -5,6 +5,7 @@
  */
 package com.ljyh.mei.ui.screen.account
 
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.sheet.MeiloXBottomSheet
 import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
 import com.ljyh.mei.ui.component.sheet.rememberMeiloXSheetScrollEdge
@@ -58,7 +59,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -371,7 +371,7 @@ fun PcQrLoginScreen(viewModel: PcQrLoginViewModel = hiltViewModel()) {
             ),
         ) {
             if (busy) {
-                CircularProgressIndicator(
+                MeiloXProgressIndicator(
                     modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp),
                 )
             }
@@ -721,10 +721,9 @@ internal fun NeteaseMobileLoginSheet(
                 emphasis = GlassEmphasis.Prominent,
             ) {
                 if (isSubmitting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
+                    MeiloXProgressIndicator(
+                        size = 18.dp,
                         color = LocalContentColor.current,
-                        strokeWidth = 2.dp,
                     )
                     Spacer(Modifier.width(8.dp))
                 }
@@ -878,7 +877,7 @@ private fun BusyCameraOverlay(label: String) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        CircularProgressIndicator(color = Color.White)
+        MeiloXProgressIndicator(color = Color.White)
         Text(
             text = label,
             modifier = Modifier.padding(top = 14.dp),

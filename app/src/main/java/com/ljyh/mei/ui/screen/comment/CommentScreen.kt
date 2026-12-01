@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -64,6 +63,7 @@ import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
 import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
 import io.github.neoruaa.glasmio.scaffold.glasmioAdaptiveContent
 import io.github.neoruaa.glasmio.scaffold.glasmioHorizontalContentPadding
@@ -175,7 +175,7 @@ fun CommentScreen(songId: String, viewModel: CommentViewModel = hiltViewModel())
                 if (pagingItems.loadState.refresh is LoadState.Loading || pagingItems.loadState.append is LoadState.Loading) {
                     item {
                         Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                            MeiloXProgressIndicator(size = 24.dp)
                         }
                     }
                 }
@@ -290,7 +290,7 @@ fun CommentScreen(songId: String, viewModel: CommentViewModel = hiltViewModel())
                         style = GlassSurfaceStyle.Navigation,
                         backdrop = composerBackdrop,
                     ) {
-                        if (composer.isSending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        if (composer.isSending) MeiloXProgressIndicator(size = 18.dp)
                         else Text(stringResource(R.string.send))
                     }
                 }

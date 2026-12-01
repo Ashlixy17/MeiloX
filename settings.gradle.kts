@@ -50,7 +50,7 @@ if (providers.gradleProperty("glasmio.source").orNull == "true") {
     val patch = file("gradle/patches/glasmio-player-menu-motion.patch")
     val patchedSource = file(".gradle/glasmio-player-menu/source")
     val sourceStamp = patchedSource.resolveSibling("inputs")
-    val excluded = setOf(".git", ".gradle", ".kotlin", ".idea", "build")
+    val excluded = setOf(".git", ".gradle", ".kotlin", ".idea", ".local-research", "build")
     val originals = glasmioDirectory.walkTopDown()
         .onEnter { it == glasmioDirectory || it.name !in excluded }
         .filter { it.isFile && it.name != "local.properties" }

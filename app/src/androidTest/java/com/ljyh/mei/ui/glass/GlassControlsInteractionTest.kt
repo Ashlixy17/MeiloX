@@ -100,6 +100,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -154,6 +155,7 @@ import com.kyant.shapes.Capsule
 import io.github.neoruaa.glasmio.glass.PressHighlightRenderer
 import io.github.neoruaa.glasmio.glass.InteractiveHighlight
 import com.ljyh.mei.ui.screen.main.library.component.LibraryCollectionRefresh
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.MeiloXSwitch
 import com.ljyh.mei.ui.screen.setting.SettingsCard
 import com.ljyh.mei.ui.screen.setting.SettingsGroupedList
@@ -182,7 +184,10 @@ import com.ljyh.mei.ui.navigation.MeiloXPageHeaders
 import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
 import com.ljyh.mei.ui.screen.comment.component.CommentSortAction
 import com.ljyh.mei.utils.color.ColorExtractionUtils
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -265,6 +270,30 @@ class GlassControlsInteractionTest {
     private val calls = mutableListOf<Pair<Int, Boolean>>()
     private val listState = LazyListState()
     private var parentClicks = 0
+
+    @Test
+    fun loadingIndicatorShowsSpokesWithoutASymbolFont() {
+        compose.setContent {
+            Box(Modifier.background(Color.Black)) {
+                MeiloXProgressIndicator(color = Color.White)
+            }
+        }
+        val indicator = compose.onNode(SemanticsMatcher.expectValue(
+            SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo.Indeterminate,
+        ))
+        indicator.assertWidthIsEqualTo(40.dp).assertHeightIsEqualTo(40.dp)
+        val image = indicator.captureToImage().toPixelMap()
+        fun isLit(angle: Double): Boolean {
+            val x = (image.width * (0.5 + 0.31 * cos(angle))).roundToInt()
+            val y = (image.height * (0.5 + 0.31 * sin(angle))).roundToInt()
+            val color = image[x, y]
+            return color.alpha * color.red > 0.04f
+        }
+        // One of the eight spokes is fully faded at every step of the rotation.
+        val angles = (0 until 8).map { it * PI / 4 }
+        assertEquals(7, angles.count(::isLit))
+        assertTrue(angles.none { isLit(it + PI / 8) })
+    }
 
     @Test
     fun appSwitchesFollowTheActiveAccentAndRetainExplicitTints() {

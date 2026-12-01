@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,6 +63,7 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.constants.RecommendCardCornerRadius
 import com.ljyh.mei.constants.RecommendCardHeight
 import com.ljyh.mei.constants.RecommendCardWidth
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.item.AlternateVersionBadge
 import io.github.neoruaa.glasmio.glass.createProgressiveBackdropBlurRenderEffect
 import com.ljyh.mei.utils.largeImage
@@ -180,10 +180,10 @@ fun RecommendCard(
             )
         }
         if (isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).size(28.dp),
+            MeiloXProgressIndicator(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                size = 28.dp,
                 color = Color.White,
-                strokeWidth = 2.dp,
             )
         } else if (showPlay) {
             Icon(

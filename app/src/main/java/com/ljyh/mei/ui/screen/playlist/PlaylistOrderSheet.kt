@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.screen.playlist
 
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.sheet.MeiloXBottomSheet
 import io.github.neoruaa.glasmio.ui.glasmioGroupedListBackground
 import com.ljyh.mei.ui.component.sheet.rememberMeiloXSheetDismissal
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -123,7 +123,7 @@ fun <Id : Any> PlaylistOrderSheet(
                             state.error != PlaylistOrderError.LoadFailed && state.error != PlaylistOrderError.PlaylistChanged,
                         modifier = Modifier.testTag("playlist-order-save"),
                     ) {
-                        if (state.saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        if (state.saving) MeiloXProgressIndicator(size = 18.dp)
                         else Text(stringResource(R.string.playlist_order_done))
                     }
                 },
@@ -170,7 +170,7 @@ fun <Id : Any> PlaylistOrderSheet(
             if (state.loading) {
                 item(key = "order-loading") {
                     Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(Modifier.size(28.dp))
+                        MeiloXProgressIndicator(size = 28.dp)
                     }
                 }
             } else {

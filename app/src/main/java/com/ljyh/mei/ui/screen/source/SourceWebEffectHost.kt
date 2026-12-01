@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -65,6 +64,7 @@ import com.ljyh.mei.source.platform.SourceWebRequest
 import com.ljyh.mei.source.platform.SourceWebTransport
 import com.ljyh.mei.source.platform.createSourceWebProfile
 import com.ljyh.mei.source.platform.clearSourceWebProfile
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
 import com.ljyh.mei.ui.navigation.meiloxHeaderAction
 import io.github.neoruaa.glasmio.core.LocalGlassColors
@@ -330,7 +330,7 @@ private fun SourceWebPage(page: SourceWebRequest, modifier: Modifier) {
                 modifier = Modifier.fillMaxSize().swipeBackExcluded(canGoBack || canPanHorizontally),
                 onRelease = { page.dispose() },
             )
-            if (!initialized || progress in 1..99) CircularProgressIndicator(Modifier.align(Alignment.TopCenter))
+            if (!initialized || progress in 1..99) MeiloXProgressIndicator(Modifier.align(Alignment.TopCenter))
             if (pageError) Column(Modifier.align(Alignment.Center).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 GlasmioButton(onClick = { pageError = false; webView?.reload() }) { Text(stringResource(R.string.retry)) }
             }

@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.navigation
 
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.item.trackPressViewport
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.Shader
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -250,7 +250,7 @@ fun MeiloXPinnedPage(
                 overflowSystemName = "scope",
             ) {
                 if (locatorRegistration.locating) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    MeiloXProgressIndicator(size = 18.dp)
                 } else {
                     SfIcon("scope", null)
                 }
@@ -349,7 +349,7 @@ fun MeiloXPinnedPage(
 fun MeiloXLoadingPage(title: String, onNavigateBack: (() -> Unit)? = null) {
     MeiloXPinnedPage(title = title, onNavigateBack = onNavigateBack) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = LocalGlassColors.current.accent)
+            MeiloXProgressIndicator(color = LocalGlassColors.current.accent)
         }
     }
 }

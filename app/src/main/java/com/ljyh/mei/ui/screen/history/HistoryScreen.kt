@@ -26,6 +26,7 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.R
 import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.playback.queue.ListQueue
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.globalProfileHeaderAction
 import io.github.neoruaa.glasmio.ui.GlasmioCard
 import com.ljyh.mei.ui.component.item.GroupedSongRow
@@ -78,7 +79,7 @@ fun HistoryScreen(
                     Modifier.fillMaxWidth().padding(top = 62.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    androidx.compose.material3.CircularProgressIndicator()
+                    MeiloXProgressIndicator()
                 }
             }
 

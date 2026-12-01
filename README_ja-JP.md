@@ -135,11 +135,7 @@ git clone https://github.com/NEORUAA/Glasmio.git ../Glasmio
 ./gradlew :app:assembleDebug
 ```
 
-最新リリース済みの Maven パッケージを使用する場合は、ソースの置き換えを明示的に無効化できます。
-
-```sh
-./gradlew -Pglasmio.source=false -Pglasmio.version=0.1.3 :app:assembleDebug
-```
+すでに同じ階層に Glasmio がある場合は、ビルドする前に更新してください。Maven を使う場合は `-Pglasmio.source=false` を指定し、`-Pglasmio.version` にはこのソースに対応する `GlasmioProgressIndicator` を含むバージョンを指定してください。
 
 Glasmio のレンダラー、ナビゲーションビューおよびミニプレーヤーのネイティブアタッチメントアニメーションに関しては [Glasmio のドキュメント](docs/glasmio-integration.md) を参照してください。
 

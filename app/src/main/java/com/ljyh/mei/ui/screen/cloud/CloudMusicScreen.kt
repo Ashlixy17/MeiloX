@@ -43,6 +43,7 @@ import com.ljyh.mei.source.shared.SharedOnlineRepository
 import com.ljyh.mei.source.shared.SharedOnlineSession
 import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.ui.component.AutomaticPagination
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.globalProfileHeaderAction
 import io.github.neoruaa.glasmio.ui.GlasmioButton
 import io.github.neoruaa.glasmio.ui.GlasmioCard
@@ -300,7 +301,7 @@ fun CloudMusicScreen(
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (state.uploadProgress > 0f) CircularProgressIndicator(progress = { state.uploadProgress }, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                        else CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                        else MeiloXProgressIndicator(size = 24.dp)
                         Text(
                             if (state.uploadProgress > 0f) stringResource(R.string.cloud_upload_progress, (state.uploadProgress * 100).toInt())
                             else stringResource(R.string.cloud_upload),
@@ -320,7 +321,7 @@ fun CloudMusicScreen(
                     ),
                 ) {
                     Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                        MeiloXProgressIndicator()
                     }
                 }
             }
@@ -410,7 +411,7 @@ internal fun CloudMusicPaginationFooter(
             if (nextOffset != null && !state.isLoadingMore) {
                 AutomaticPagination(ownerKey to nextOffset, onLoadMore)
             }
-            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+            MeiloXProgressIndicator(size = 24.dp)
         }
     }
 }
