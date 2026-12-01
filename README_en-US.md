@@ -135,7 +135,11 @@ git clone https://github.com/NEORUAA/Glasmio.git ../Glasmio
 ./gradlew :app:assembleDebug
 ```
 
-Update an existing sibling checkout before building. For Maven builds, use `-Pglasmio.source=false` and set `-Pglasmio.version` to a matching artifact version that includes `GlasmioProgressIndicator`.
+To use the latest published Maven package, explicitly disable source substitution:
+
+```sh
+./gradlew -Pglasmio.source=false -Pglasmio.version=latest.release :app:assembleDebug
+```
 
 See the [Glasmio integration guide](docs/glasmio-integration.md) for its renderer, navigation viewport binding, and MiniPlayer native attachment animations.
 
