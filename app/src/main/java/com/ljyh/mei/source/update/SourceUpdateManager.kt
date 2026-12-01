@@ -129,7 +129,7 @@ class SourceUpdateManager internal constructor(
             }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
-                mutableState.update { it.copy(message = "暂时无法连接音源市场") }
+                mutableState.update { it.copy(message = context.getString(R.string.source_notice_market_unreachable)) }
                 false
             }
             finally { mutableState.update { it.copy(checking = false, busyPackageId = null) } }
@@ -194,11 +194,11 @@ class SourceUpdateManager internal constructor(
                 }
                 publishItems()
                 mutableState.update { it.copy(message = when {
-                    failures > 0 -> "部分音源暂时无法检查更新"
-                    updated.isNotEmpty() -> "已更新 ${updated.size} 个音源"
-                    reviewNeeded.isNotEmpty() -> "有 ${reviewNeeded.size} 个更新需要确认"
-                    deferred > 0 -> "正在使用的音源将在下次启动时更新"
-                    else -> "已是最新版本"
+                    failures > 0 -> context.getString(R.string.source_notice_check_partial)
+                    updated.isNotEmpty() -> context.getString(R.string.source_notice_updated_count, updated.size)
+                    reviewNeeded.isNotEmpty() -> context.getString(R.string.source_notice_review_count, reviewNeeded.size)
+                    deferred > 0 -> context.getString(R.string.source_notice_defer_update)
+                    else -> context.getString(R.string.source_notice_up_to_date)
                 }) }
                 mutableState.value.items.mapNotNull { item ->
                     val previous = item.installedVersion ?: return@mapNotNull null
@@ -209,7 +209,7 @@ class SourceUpdateManager internal constructor(
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
-                mutableState.update { it.copy(message = "暂时无法连接音源市场") }
+                mutableState.update { it.copy(message = context.getString(R.string.source_notice_market_unreachable)) }
                 updated.values.toList()
             }
             finally { mutableState.update { it.copy(checking = false, busyPackageId = null) } }

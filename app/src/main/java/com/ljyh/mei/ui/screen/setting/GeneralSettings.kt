@@ -121,7 +121,7 @@ fun GeneralSettings() {
         item {
             SettingsGroup(stringResource(R.string.settings_application)) {
                 GlasmioListRow(
-                    title = "音源管理",
+                    title = stringResource(R.string.source_management),
                     systemName = "music.note.list",
                     onClick = { Screen.SourceManagement.navigate(navController) },
                 )

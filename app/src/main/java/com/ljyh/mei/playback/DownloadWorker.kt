@@ -32,6 +32,8 @@ import com.ljyh.mei.data.model.room.Song
 import com.ljyh.mei.data.model.room.SourceType
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.di.AppDatabase
+import com.ljyh.mei.utils.DownloadManager
+import com.ljyh.mei.utils.canPublishDownload
 import com.ljyh.mei.utils.ImageUtils
 import com.ljyh.mei.utils.AudioFileFormat
 import com.ljyh.mei.utils.detectAudioFileFormat
@@ -207,38 +209,14 @@ class DownloadWorker(
     ) = coroutineScope {
         val dao = db.downloadDao()
         dao.claimLegacyRequest(songId, id.toString())
-        var task = dao.getBySongId(songId) ?: return@coroutineScope
+        val task = dao.getBySongId(songId) ?: return@coroutineScope
         if (task.requestId != id.toString() || task.status !in activeDownloadStates) return@coroutineScope
-        if (task.url.isBlank() && task.originTrackRef == null) {
+        val existingSong = db.songDao().getById(songId)
+        val origin = task.originTrackRef?.let(TrackRefCodec::decode) ?: TrackRefCodec.decode(songId, isPodcast = true)
+        if (!canPublishDownload(existingSong, origin) || task.url.isBlank() && task.originTrackRef == null) {
             updateTask(db, songId, DownloadStatus.FAILED, 0)
             failedCount.incrementAndGet()
             return@coroutineScope
-        }
-        val existingSong = db.songDao().getById(songId)
-        val existingPath = existingSong?.path
-        if (existingPath != null) {
-            val valid = runCatching {
-                if (existingPath.startsWith("content://")) {
-                    applicationContext.contentResolver.openInputStream(existingPath.toUri())?.use { true } ?: false
-                } else File(existingPath).isFile
-            }.getOrDefault(false)
-            if (valid) {
-                if (!existingPath.startsWith("content://")) {
-                    val tags = SongMate.checkTags(existingPath)
-                    if (tags != null && (!tags.isBasicComplete || !tags.hasLyric)) {
-                        try {
-                            val lyric = if (!tags.hasLyric) downloadLyric(task, songId, existingSong?.duration ?: 0L) else null
-                            currentCoroutineContext().ensureActive()
-                            SongMate.writeTags(task.songTitle, task.songArtist, task.songAlbum,
-                                task.songCover, existingPath, lyric)
-                        } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (error: Exception) { Timber.w(error, "Could not repair existing download tags") }
-                    }
-                }
-                updateTask(db, songId, DownloadStatus.COMPLETED, 100)
-                completedCount.incrementAndGet()
-                return@coroutineScope
-            }
         }
         val resolution = task.originTrackRef?.let { encoded ->
             try {
@@ -255,21 +233,6 @@ class DownloadWorker(
                 updateTask(db, songId, DownloadStatus.FAILED, 0)
                 failedCount.incrementAndGet()
                 return@coroutineScope
-            }
-        }
-        if (resolution != null) {
-            db.withTransaction {
-                val owned = dao.getBySongId(songId)
-                if (owned?.requestId != id.toString() || owned.status !in activeDownloadStates) {
-                    throw CancellationException("Download task was retired")
-                }
-                task = owned.copy(
-                    resolvedTrackRef = TrackRefCodec.encode(resolution.resolvedTrackRef),
-                    actualAudioProviderId = resolution.actualAudioProviderId,
-                    actualProviderInstanceId = resolution.instanceId.value,
-                    actualQuality = resolution.resource.quality,
-                )
-                dao.insert(task)
             }
         }
         val audioUrl = resolution?.resource?.uri ?: task.url
@@ -325,24 +288,30 @@ class DownloadWorker(
             currentCoroutineContext().ensureActive()
             check(detectAudioFileFormat(tempFile) == format) { "Audio container changed while writing tags" }
             localAudioPublicationMutex.withLock {
+                val previousPath = db.songDao().getById(songId)?.takeIf { it.sourceType == SourceType.DOWNLOAD }?.path
                 var published: Uri? = null
+                var committed = false
                 try {
                     published = publishDownloadedAudio(applicationContext, tempFile, fileName, format.extension, relativePath)
                     val uri = checkNotNull(published) { "Could not publish downloaded audio" }
                     val localCover = coverBytes?.let { saveDownloadedArtwork(applicationContext, uri.toString(), it) }
-                    if (saveDownloadedSong(db, songId, task, uri, duration, relativePath,
-                            format, fileName, tempFile.length(), localCover ?: task.songCover)) {
-                        published = null
-                        completedCount.incrementAndGet()
-                        if (existingPath != uri.toString()) deleteDownloadedArtwork(applicationContext, existingPath)
-                    }
+                    committed = saveDownloadedSong(db, songId, task, resolution, uri, duration, relativePath,
+                        format, fileName, tempFile.length(), localCover ?: task.songCover)
+                    if (committed) completedCount.incrementAndGet()
                 } finally {
                     published?.let { uri -> withContext(NonCancellable) {
-                        // Keep publication cleanup inside the scanner's reconciliation lock.
-                        // Cancellation may arrive after Room commits but before it returns.
-                        if (db.songDao().getById(songId)?.path != uri.toString()) {
-                            deleteDownloadedArtwork(applicationContext, uri.toString())
-                            applicationContext.contentResolver.delete(uri, null, null)
+                        // Cancellation can arrive after Room commits but before it returns.
+                        val installed = committed || db.songDao().getById(songId)?.path == uri.toString()
+                        val obsolete = if (installed) previousPath else uri.toString()
+                        if (obsolete != null && db.songDao().getByPath(obsolete) == null) {
+                            try {
+                                if (!DownloadManager.removeDownloadedPath(applicationContext, obsolete)) {
+                                    Timber.w("Obsolete download file could not be removed")
+                                }
+                            } catch (error: Exception) {
+                                Timber.w(error, "Obsolete download file could not be removed")
+                            }
+                            deleteDownloadedArtwork(applicationContext, obsolete)
                         }
                     } }
                 }
@@ -374,6 +343,7 @@ class DownloadWorker(
         db: AppDatabase,
         songId: String,
         task: com.ljyh.mei.data.model.room.DownloadTask,
+        resolution: PlaybackResolution?,
         uri: Uri,
         durationMs: Long,
         relativePath: String,
@@ -386,6 +356,8 @@ class DownloadWorker(
         val current = db.downloadDao().getBySongId(songId)
         if (current?.requestId != id.toString() || current.status !in activeDownloadStates) return@withTransaction false
         val existing = db.songDao().getById(songId)
+        val origin = task.originTrackRef?.let(TrackRefCodec::decode) ?: TrackRefCodec.decode(songId, isPodcast = true)
+        check(canPublishDownload(existing, origin)) { "Download target is owned by the local library" }
         val downloaded = Song(
             id = songId,
             title = task.songTitle,
@@ -403,14 +375,22 @@ class DownloadWorker(
             fileSize = fileSize,
             folderPath = relativePath,
             addedAt = existing?.addedAt ?: System.currentTimeMillis(),
-            providerId = task.originTrackRef?.let(TrackRefCodec::decode)?.providerId ?: existing?.providerId ?: ProviderIds.NETEASE,
-            providerTrackId = task.originTrackRef?.let(TrackRefCodec::decode)?.trackId ?: existing?.providerTrackId ?: songId,
+            providerId = origin?.providerId ?: existing?.providerId ?: ProviderIds.NETEASE,
+            providerTrackId = origin?.trackId ?: existing?.providerTrackId ?: songId,
         )
         if (existing == null) db.songDao().insertSong(downloaded)
         else db.songDao().updateSong(downloaded)
-        db.downloadDao().updateFileInfo(songId, task.url, fileName, format.extension)
-        check(db.downloadDao().updateOwnedProgress(songId, id.toString(), DownloadStatus.COMPLETED,
-            100, System.currentTimeMillis()) == 1)
+        db.downloadDao().insert(current.copy(
+            fileName = fileName,
+            fileType = format.extension,
+            resolvedTrackRef = resolution?.resolvedTrackRef?.let(TrackRefCodec::encode),
+            actualAudioProviderId = resolution?.actualAudioProviderId ?: downloaded.providerId,
+            actualProviderInstanceId = resolution?.instanceId?.value ?: downloaded.providerId,
+            actualQuality = resolution?.resource?.quality,
+            status = DownloadStatus.COMPLETED,
+            progress = 100,
+            updatedAt = System.currentTimeMillis(),
+        ))
         true
     }
 

@@ -81,7 +81,9 @@ class StableDeckPlayer(
     private var released = false
     private var internalQueueUpdateDepth = 0
     internal var onQueueEdited: ((replaced: Boolean) -> Unit)? = null
+    internal var onQueueItemsAdded: ((List<MediaItem>) -> Unit)? = null
     internal var onSeekRequested: (() -> Unit)? = null
+    internal var restartOnPreviousAfterThreeSeconds = true
     internal var isExternalMediaRequest: (() -> Boolean)? = null
 
     internal fun <T> withInternalQueueUpdate(block: () -> T): T {
@@ -139,8 +141,9 @@ class StableDeckPlayer(
     }
 
     override fun handleAddMediaItems(index: Int, mediaItems: List<MediaItem>): ListenableFuture<*> {
-        notifyQueueEdit()
-        return super.handleAddMediaItems(index, mediaItems.map { it.withQueueEntryId() })
+        val additions = mediaItems.map { it.withQueueEntryId() }
+        if (internalQueueUpdateDepth == 0) onQueueItemsAdded?.invoke(additions)
+        return super.handleAddMediaItems(index, additions)
     }
 
     override fun handleRemoveMediaItems(fromIndex: Int, toIndex: Int): ListenableFuture<*> {
@@ -162,8 +165,11 @@ class StableDeckPlayer(
         toIndex: Int,
         mediaItems: List<MediaItem>,
     ): ListenableFuture<*> {
-        val sameEntries = toIndex - fromIndex == mediaItems.size && mediaItems.indices.all {
-            activeDeck.getMediaItemAt(fromIndex + it).mediaId == mediaItems[it].mediaId
+        val sameEntries = toIndex - fromIndex == mediaItems.size && mediaItems.indices.all { offset ->
+            val existing = activeDeck.getMediaItemAt(fromIndex + offset)
+            val replacement = mediaItems[offset]
+            existing.mediaId == replacement.mediaId || internalQueueUpdateDepth > 0 &&
+                existing.queueEntryId != null && existing.queueEntryId == replacement.queueEntryId
         }
         if (!sameEntries) notifyQueueEdit()
         val order = activeDeck.playbackOrderIndices(true)
@@ -228,11 +234,7 @@ class StableDeckPlayer(
             seekCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
         val skipAfterError = skipsTrack && activeDeck.playerError != null
         val result = if (seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS) {
-            if (activeDeck.hasPreviousMediaItem()) {
-                activeDeck.seekToPreviousMediaItem()
-            } else {
-                activeDeck.seekTo(0L)
-            }
+            activeDeck.seekToPreviousTrack(restartOnPreviousAfterThreeSeconds)
             Futures.immediateVoidFuture()
         } else {
             super.handleSeek(mediaItemIndex, positionMs, seekCommand)

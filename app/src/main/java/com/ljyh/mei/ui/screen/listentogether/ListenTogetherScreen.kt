@@ -76,23 +76,26 @@ fun ListenTogetherScreen(store: ListenTogetherStore = hiltViewModel<ListenTogeth
                         Text(stringResource(R.string.listen_members, room.users.size))
                         room.users.forEach { Text("• ${it.nickname}") }
                         state.invitationUrl?.let { invitationUrl ->
+                            val subject = stringResource(R.string.listen_invitation_subject)
+                            val message = stringResource(R.string.listen_invitation_message, invitationUrl)
+                            val invite = stringResource(R.string.listen_invite)
                             GlasmioButton(
                                 onClick = {
                                     context.startActivity(
                                         Intent.createChooser(
                                             Intent(Intent.ACTION_SEND).apply {
                                                 type = "text/plain"
-                                                putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.listen_invitation_subject))
-                                                putExtra(Intent.EXTRA_TEXT, context.getString(R.string.listen_invitation_message, invitationUrl))
+                                                putExtra(Intent.EXTRA_SUBJECT, subject)
+                                                putExtra(Intent.EXTRA_TEXT, message)
                                             },
-                                            context.getString(R.string.listen_invite),
+                                            invite,
                                         ),
                                     )
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 SfIcon("square.and.arrow.up", null, size = 18.dp)
-                                Text(stringResource(R.string.listen_invite), modifier = Modifier.padding(start = 8.dp))
+                                Text(invite, modifier = Modifier.padding(start = 8.dp))
                             }
                         }
                         GlasmioButton(onClick = store::end, emphasis = GlassEmphasis.Prominent) {

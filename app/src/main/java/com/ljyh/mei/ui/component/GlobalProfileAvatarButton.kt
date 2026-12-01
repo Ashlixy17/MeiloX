@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.component
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
@@ -49,7 +50,7 @@ internal fun globalProfileHeaderAction(shareContent: LibraryShareContent?): Glas
     return meiloxHeaderAction(
         key = "account",
         visualKey = listOf(profile.providerId, profile.account?.ref, profile.account?.avatarUrl),
-        contentDescription = profile.account?.displayName ?: profile.providerName.ifBlank { "账号" },
+        contentDescription = profile.account?.displayName ?: profile.providerName.ifBlank { stringResource(R.string.settings_account) },
         enabled = profile.providerId.isNotBlank() && profile.providerId != ProviderIds.LOCAL,
         onClick = sourceProfileClick(sourceViewModel, profile.providerId),
         overflowSystemName = "person.crop.circle",

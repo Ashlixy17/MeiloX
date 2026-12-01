@@ -211,6 +211,7 @@ fun NeteaseShareSheet(
                         if (state.canTimeline) ShareModeButton("arrowshape.turn.up.right", R.string.netease_timeline_share) {
                             mode = NeteaseShareMode.Timeline
                         }
+                        val chooserTitle = stringResource(R.string.system_share)
                         ShareModeButton("square.and.arrow.up", R.string.system_share) {
                             viewModel.shareLink(resource) { shareUrl ->
                                 val artists = metadata.artists.joinToString(" / ") { it.name }
@@ -226,7 +227,7 @@ fun NeteaseShareSheet(
                                         putExtra(Intent.EXTRA_SUBJECT, metadata.title)
                                         putExtra(Intent.EXTRA_TEXT, text)
                                     },
-                                    context.getString(R.string.system_share),
+                                    chooserTitle,
                                 ),
                             )
                             }

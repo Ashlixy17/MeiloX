@@ -227,8 +227,24 @@ class DownloadLifecycleInstrumentedTest {
         val songId = TrackRefCodec.storageKey(ref)
         val directory = File(context.filesDir, "music-sources/$pluginId")
         val db = AppDatabase.getDatabase(context)
+        val previousFile = File.createTempFile("previous-download-", ".mp3", context.cacheDir)
         var requestId: String? = null
         try {
+            val assets = InstrumentationRegistry.getInstrumentation().context.assets
+            assets.open("download-tags/blank.mp3").use { input ->
+                previousFile.outputStream().use { input.copyTo(it) }
+            }
+            db.songDao().insertSong(Song(
+                songId, "Download startup fixture", listOf("Fixture"), "Fixture", "", 30_000L,
+                path = previousFile.path, sourceType = SourceType.DOWNLOAD,
+            ))
+            val oldSource = TrackRef("old-audio", "other-recording")
+            db.downloadDao().insert(DownloadTask(
+                songId, status = DownloadStatus.COMPLETED, fileName = previousFile.name, fileType = "mp3",
+                quality = "low", actualQuality = "low", originTrackRef = TrackRefCodec.encode(ref),
+                resolvedTrackRef = TrackRefCodec.encode(oldSource), actualAudioProviderId = oldSource.providerId,
+                actualProviderInstanceId = oldSource.providerId,
+            ))
             File(directory, "assets").mkdirs()
             File(directory, "manifest.json").writeText("""{"id":"$pluginId","name":"Download startup fixture",
                 "author":"Tests","version":"1","apiVersion":1,"capabilities":["playback.resolve"],
@@ -258,13 +274,36 @@ class DownloadLifecycleInstrumentedTest {
             assertEquals(ref, completed.resolvedTrackRef?.let(TrackRefCodec::decode))
             assertNotNull(sources.sourceRouter().registry.provider(pluginId))
             assertEquals(pluginId, db.songDao().getById(songId)?.providerId)
-            assertNotNull(db.songDao().getById(songId)?.path)
+            val uri = Uri.parse(checkNotNull(db.songDao().getById(songId)?.path))
+            val contents = checkNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() }
+            assertEquals("flac", completed.fileType)
+            assertEquals("standard", completed.actualQuality)
             awaitWorkFinished(checkNotNull(requestId))
+            assertFalse(previousFile.exists())
+
+            plugins.setEnabled(pluginId, false)
+            DownloadManager.enqueue(context, listOf(SongDownloadInfo(
+                songId, null, "Download startup fixture", listOf("Fixture"), "Fixture", "", 0,
+                quality = "lossless", originTrackRef = ref,
+            )), "Lifecycle fixture", downloadPath = "Music/MeiloX-test-fixtures")
+            requestId = checkNotNull(db.downloadDao().getBySongId(songId)).requestId
+            awaitWorkFinished(requestId)
+            val failed = checkNotNull(db.downloadDao().getBySongId(songId))
+            assertEquals(DownloadStatus.FAILED, failed.status)
+            assertEquals("lossless", failed.quality)
+            assertEquals("standard", failed.actualQuality)
+            assertEquals(completed.resolvedTrackRef, failed.resolvedTrackRef)
+            assertEquals(completed.actualProviderInstanceId, failed.actualProviderInstanceId)
+            assertEquals(completed.fileName, failed.fileName)
+            assertEquals(uri.toString(), db.songDao().getById(songId)?.path)
+            assertArrayEquals(contents, checkNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() })
             awaitDownloadNotificationCleared()
         } finally {
             withContext(NonCancellable) {
                 requestId?.let { androidx.work.WorkManager.getInstance(context).cancelWorkById(UUID.fromString(it)).result.get() }
-                db.songDao().getById(songId)?.path?.let { context.contentResolver.delete(Uri.parse(it), null, null) }
+                db.songDao().getById(songId)?.path?.takeIf { it.startsWith("content://") }
+                    ?.let { context.contentResolver.delete(Uri.parse(it), null, null) }
+                previousFile.delete()
                 db.downloadDao().delete(songId)
                 db.songDao().deleteById(songId)
                 if (plugins.installed.value.any { it.manifest.id == pluginId }) plugins.uninstall(pluginId)
@@ -339,6 +378,89 @@ class DownloadLifecycleInstrumentedTest {
             db.songDao().deleteById(songId)
             child.delete()
             directory.delete()
+        }
+    }
+
+    @Test fun staleDownloadForAScannedSongCannotReplaceOrDeleteItsFile() = runBlocking {
+        assumeNoOtherDownloads()
+        val db = AppDatabase.getDatabase(context)
+        val songId = "local_${UUID.randomUUID()}"
+        val bytes = "original audio".toByteArray()
+        val file = File(context.cacheDir, songId).apply { writeBytes(bytes) }
+        val song = Song(songId, "Scanned original", listOf("Artist"), "Album", "", 1_000,
+            path = file.absolutePath, sourceType = SourceType.LOCAL)
+        val request = androidx.work.OneTimeWorkRequestBuilder<DownloadWorker>().setInputData(
+            androidx.work.workDataOf(DownloadWorker.KEY_SONG_IDS to com.google.gson.Gson().toJson(listOf(songId)))
+        ).build()
+        val work = WorkManager.getInstance(context)
+        try {
+            db.songDao().insertSong(song)
+            FixtureAudio(file).use { server ->
+                assertEquals(0, DownloadManager.enqueue(context, listOf(SongDownloadInfo(
+                    songId, server.url, song.title, song.artist, song.album, "", song.duration,
+                )), "Local original"))
+                assertNull(db.downloadDao().getBySongId(songId))
+
+                // A request scheduled before the upgrade still has to respect the scanned row.
+                db.downloadDao().insert(DownloadTask(songId, url = server.url, requestId = request.id.toString()))
+                work.enqueue(request).result.get()
+                awaitWorkFinished(request.id.toString())
+                assertEquals(DownloadStatus.FAILED, db.downloadDao().getBySongId(songId)?.status)
+                assertFalse(server.sent.isCompleted)
+            }
+            val removed = CompletableDeferred<Boolean>()
+            DownloadManager.deleteTask(context, songId) { removed.complete(it) }
+            assertTrue(withTimeout(5_000) { removed.await() })
+            assertNull(db.downloadDao().getBySongId(songId))
+            assertEquals(song, db.songDao().getById(songId))
+            assertArrayEquals(bytes, file.readBytes())
+        } finally {
+            work.cancelWorkById(request.id).result.get()
+            db.downloadDao().delete(songId)
+            db.songDao().deleteById(songId)
+            file.delete()
+        }
+    }
+
+    @Test fun bulkDeletionKeepsFailuresAndFilesSharedWithLocalTracks() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val dir = File(context.cacheDir, "bulk-delete-${UUID.randomUUID()}").apply { mkdirs() }
+        val blocked = File(dir, "locked").apply { mkdirs() }
+        val shared = File(dir, "shared.wav").apply { writeBytes(byteArrayOf(1)) }
+        val owned = File(dir, "owned.wav").apply { writeBytes(byteArrayOf(2)) }
+        File(blocked, "child").writeBytes(byteArrayOf(3))
+        suspend fun install(id: String, path: String) {
+            db.downloadDao().insert(DownloadTask(id, status = DownloadStatus.COMPLETED, requestId = UUID.randomUUID().toString()))
+            db.songDao().insertSong(Song(id, id, emptyList(), "", "", 1000,
+                path = path, sourceType = SourceType.DOWNLOAD))
+        }
+        try {
+            install("owned", android.net.Uri.fromFile(owned).toString())
+            install("blocked", blocked.absolutePath)
+            install("shared", shared.absolutePath)
+            val legacyFile = File(dir, "legacy.wav").apply { writeText("legacy original") }
+            val legacy = Song("legacy", "Legacy original", emptyList(), "", "", 1_000, path = legacyFile.absolutePath)
+            db.songDao().insertSong(legacy)
+            db.downloadDao().insert(DownloadTask(legacy.id, status = DownloadStatus.COMPLETED))
+            db.songDao().insertSong(Song("local-owner", "Local owner", emptyList(), "", "", 1000,
+                path = shared.absolutePath, sourceType = SourceType.LOCAL))
+            val completed = requireNotNull(db.downloadDao().getBySongId("owned"))
+            assertEquals(0, db.downloadDao().pauseActive("owned", completed.requestId))
+            assertFalse(DownloadManager.deleteAll(context, db).await())
+            assertFalse(owned.exists())
+            assertTrue(shared.isFile)
+            assertNull(db.downloadDao().getBySongId(legacy.id))
+            assertEquals(legacy, db.songDao().getById(legacy.id))
+            assertEquals("legacy original", legacyFile.readText())
+            assertEquals(shared.absolutePath, db.songDao().getById("local-owner")?.path)
+            assertNull(db.songDao().getById("shared")?.path)
+            assertNull(db.downloadDao().getBySongId("owned"))
+            assertNull(db.downloadDao().getBySongId("shared"))
+            assertEquals(blocked.absolutePath, db.songDao().getById("blocked")?.path)
+            assertEquals(DownloadStatus.COMPLETED, db.downloadDao().getBySongId("blocked")?.status)
+        } finally {
+            dir.deleteRecursively()
+            db.close()
         }
     }
 

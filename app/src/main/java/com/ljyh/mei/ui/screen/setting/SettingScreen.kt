@@ -1,6 +1,9 @@
 package com.ljyh.mei.ui.screen.setting
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalPointerSlopOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -27,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -62,6 +66,14 @@ fun SettingScreen(
     MeiloXPinnedListPage(
         title = stringResource(R.string.settings),
         bottomPadding = insets.calculateBottomPadding(),
+        // A horizontal drag can stay inside a wide row until release. Cancel that tap on
+        // the settings root, leaving vertical scrolling and detail-page back gestures to their owners.
+        modifier = Modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                awaitHorizontalPointerSlopOrCancellation(down.id, down.type) { change, _ -> change.consume() }
+            }
+        },
         actions = { listOf(globalProfileHeaderAction()) },
     ) {
         if ("accountProfile" in profile.features["account"].orEmpty()) {

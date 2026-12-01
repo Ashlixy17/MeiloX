@@ -167,7 +167,7 @@ class PlaybackQueueIntegrationTest {
 
     private fun withServiceQueue(block: (Context, MusicService.MusicBinder, List<MediaItem>) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        assumeTrue(context.packageName == "com.neoruaa.meilox.test")
+        assumeTrue(context.packageName in setOf("com.neoruaa.meilox.test", "com.neoruaa.meilox.rcreview"))
         ActivityScenario.launch(MainActivity::class.java).use {
             val connected = CountDownLatch(1)
             val serviceReference = AtomicReference<MusicService.MusicBinder>()
@@ -216,6 +216,26 @@ class PlaybackQueueIntegrationTest {
     }
 
     @Test
+    fun previousButtonHonorsTheThreeSecondPreferenceAndTheQueueBoundary() {
+        Fixture().use { fixture -> onMain {
+            val player = fixture.player
+            player.shuffleModeEnabled = false
+            player.repeatMode = Player.REPEAT_MODE_OFF
+            for ((restart, position, expected) in listOf(Triple(true, 3_001L, 4), Triple(true, 3_000L, 3),
+                Triple(false, 3_001L, 3))) {
+                player.seekTo(4, position)
+                player.seekToPreviousTrack(restart)
+                assertEquals(expected, player.currentMediaItemIndex)
+                assertEquals(0L, player.currentPosition)
+            }
+            player.seekTo(0, 500L)
+            player.seekToPreviousTrack(false)
+            assertEquals(0, player.currentMediaItemIndex)
+            assertEquals(0L, player.currentPosition)
+        } }
+    }
+
+    @Test
     fun legacyMediaControlsCanSkipSelectPauseAndSeekWithoutReplacingTheQueue() {
         Fixture().use { fixture ->
             val session = onMain {
@@ -243,9 +263,6 @@ class PlaybackQueueIntegrationTest {
                         }
                     }
             }
-            fun await(matches: () -> Boolean) = runBlocking {
-                withTimeout(5_000) { while (!onMain(matches)) delay(10) }
-            }
             try {
                 val platform = onMain { PlatformLyricsSessionAccess.get(session) }
                 val transport = platform.controller.transportControls
@@ -255,7 +272,7 @@ class PlaybackQueueIntegrationTest {
                     fixture.player.prepare()
                     fixture.items() to fixture.player.playbackOrderIndices(true)
                 }
-                await { fixture.player.playbackState == Player.STATE_READY }
+                await("ready local audio") { fixture.player.playbackState == Player.STATE_READY }
                 onMain {
                     val actions = requireNotNull(platform.controller.playbackState).actions
                     assertTrue(actions and PlaybackState.ACTION_SKIP_TO_NEXT != 0L)
@@ -263,17 +280,17 @@ class PlaybackQueueIntegrationTest {
                     assertTrue(actions and PlaybackState.ACTION_SEEK_TO != 0L)
                 }
                 onMain { transport.skipToNext() }
-                await { fixture.player.currentMediaItemIndex == before.second[1] }
+                await("legacy skip forward") { fixture.player.currentMediaItemIndex == before.second[1] }
                 onMain { transport.skipToPrevious() }
-                await { fixture.player.currentMediaItemIndex == before.second[0] }
+                await("legacy skip backward") { fixture.player.currentMediaItemIndex == before.second[0] }
                 onMain { transport.skipToQueueItem(4) }
-                await { fixture.player.currentMediaItemIndex == 4 }
+                await("legacy queue selection") { fixture.player.currentMediaItemIndex == 4 }
                 onMain { transport.playFromMediaId("6", Bundle.EMPTY) }
-                await { fixture.player.currentMediaItemIndex == 5 && fixture.player.isPlaying }
+                await("legacy play from media ID") { fixture.player.currentMediaItemIndex == 5 && fixture.player.isPlaying }
                 onMain { transport.pause() }
-                await { !fixture.player.playWhenReady }
+                await("legacy pause") { !fixture.player.playWhenReady }
                 onMain { transport.seekTo(200L) }
-                await { fixture.player.currentPosition == 200L }
+                await("legacy seek to 200 ms") { fixture.player.currentPosition == 200L }
                 onMain {
                     assertEquals(before.first, fixture.items())
                     assertEquals(before.second, fixture.player.playbackOrderIndices(true))
@@ -507,8 +524,250 @@ class PlaybackQueueIntegrationTest {
     }
 
     @Test
+    fun slowPagesRespectSelectedTailEntriesAndContinueAfterPlayedOnes() {
+        val provider = ShuffleProvider(total = 96, metadataArtwork = true)
+        val gates = listOf(30, 60, 90).associateWith { CompletableDeferred<Unit>() }
+        provider.beforePage = { page -> gates.getValue(page.offset).await() }
+        val router = SourceRouter(ProviderRegistry(listOf(provider)))
+        Fixture(sourceRouter = router).use { fixture ->
+            val player = fixture.player
+            fun id(index: Int) = TrackRefCodec.mediaId(provider.track(index).ref)
+            val queue = SourceContentQueue(router, PlaylistRef(provider.id, "playlist"), "Playlist",
+                (0 until 30).map(provider::track), nextCursor = "30", knownTotalCount = 96, mediaItemFactory = fixture::sourceItem)
+            try {
+                onMain { fixture.manager.playQueue(queue, playWhenReady = false, repeatMode = Player.REPEAT_MODE_OFF) }
+                await("first page") { player.mediaItemCount == 30 }
+                onMain { fixture.manager.addToQueue(listOf(fixture.item("41"), fixture.item("42"))) }
+                await("manual tail") { player.mediaItemCount == 32 }
+                onMain { player.seekToDefaultPosition(29) }
+                await("first pending page") { provider.requests.any { it.offset == 30 } }
+                onMain { player.seekTo(31, 350L) }
+                gates.getValue(30).complete(Unit)
+                await("page before manually selected tail") { player.mediaItemCount == 62 }
+                onMain {
+                    assertEquals("42", player.currentMediaItem?.mediaId)
+                    assertEquals(350L, player.currentPosition)
+                    assertFalse(player.playWhenReady)
+                    assertEquals(listOf("41", "42"), fixture.items().takeLast(2).map { it.mediaId })
+                    player.addListener(object : Player.Listener {
+                        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && mediaItem?.mediaId == "41") player.pause()
+                        }
+                    })
+                    player.seekTo(59, 850L)
+                    player.play()
+                }
+                await("natural transition into the tail while the second page is pending") {
+                    provider.requests.any { it.offset == 60 } && player.currentMediaItem?.mediaId == "41" && !player.playWhenReady
+                }
+                gates.getValue(60).complete(Unit)
+                await("page following the playing tail entry") { player.mediaItemCount == 92 }
+                onMain {
+                    assertEquals(id(60), player.getMediaItemAt(player.nextMediaItemIndex).mediaId)
+                    assertEquals("41", player.currentMediaItem?.mediaId)
+                    assertEquals("42", fixture.items().last().mediaId)
+                    player.seekTo(90, 850L)
+                    player.play()
+                }
+                await("last tail entry to finish before the final response") {
+                    provider.requests.any { it.offset == 90 } && player.currentMediaItem?.mediaId == "42" &&
+                        player.playbackState == Player.STATE_ENDED
+                }
+                gates.getValue(90).complete(Unit)
+                await("playback to resume at the first newly available song") {
+                    player.isPlaying && player.currentMediaItem?.mediaId == id(90)
+                }
+                onMain {
+                    val expected = (0 until 60).map(::id) + "41" + (60 until 90).map(::id) + "42" + (90 until 96).map(::id)
+                    assertEquals(expected, fixture.items().map { it.mediaId })
+                }
+            } finally {
+                gates.values.forEach { it.complete(Unit) }
+            }
+        }
+    }
+
+    @Test
+    fun aRestoredMiddleWindowPagesInBothDirectionsAndKeepsManualInsertions() {
+        val provider = ShuffleProvider(total = 180, metadataArtwork = true)
+        val router = SourceRouter(ProviderRegistry(listOf(provider)))
+        val persistence = PlaybackPersistence(InstrumentationRegistry.getInstrumentation().targetContext)
+        fun mediaId(index: Int) = TrackRefCodec.mediaId(provider.track(index).ref)
+        val snapshot = Fixture(sourceRouter = router).use { fixture ->
+            val initial = (0 until 120).map(provider::track)
+            val queue = SourceContentQueue(router, PlaylistRef(provider.id, "playlist"), "Playlist", initial,
+                startIndex = 60, nextCursor = "120", knownTotalCount = 180, mediaItemFactory = fixture::sourceItem)
+            onMain { fixture.manager.playQueue(queue, playWhenReady = false) }
+            await("middle window") { fixture.player.mediaItemCount == 48 }
+            onMain {
+                assertEquals(mediaId(60), fixture.player.currentMediaItem?.mediaId)
+                fixture.manager.playNext(listOf(fixture.sourceItem(provider.track(61)), fixture.item("42")))
+                fixture.manager.addToQueue(listOf(fixture.item("43")))
+            }
+            await("manual insertions") { fixture.player.mediaItemCount == 51 }
+            val tailEntry = onMain { requireNotNull(fixture.items().last().queueEntryId) }
+            onMain { fixture.manager.replaceQueueEntryAndPlay(tailEntry, fixture.sourceItem(provider.track(179))) }
+            await("alternate version selected for the appended entry") { fixture.player.currentMediaItem?.mediaId == mediaId(179) }
+            onMain {
+                fixture.player.pause()
+                assertEquals(tailEntry, fixture.player.currentMediaItem?.queueEntryId)
+            }
+            val saved = onMain { persistence.capture(fixture.player, "Playlist", isFmMode = false,
+                playlistSource = fixture.manager.playlistSource, sourceContentContext = fixture.manager.captureSourceContentContext()) }
+            val context = requireNotNull(saved.sourceContentContext)
+            assertEquals(96, context.loadedCount)
+            assertEquals(listOf(13, 14, 50), context.insertedIndices)
+            assertEquals(50, context.appendedStart)
+            assertEquals(initial.take(48), context.precedingTracks)
+            assertTrue(queue.hasNextPage())
+            assertTrue(provider.requests.isEmpty())
+            Gson().fromJson(Gson().toJson(saved), PlaybackSnapshot::class.java)
+        }
+        Fixture(sourceRouter = router).use { fixture ->
+            onMain {
+                val player = fixture.player
+                player.shuffleModeEnabled = false
+                player.setMediaItems(persistence.restoreItems(snapshot), snapshot.currentIndex, 300L)
+                player.prepare()
+                fixture.manager.restoreSourceContentQueue(snapshot.sourceContentContext, "Playlist")
+            }
+            await("restored playlist owner") { fixture.manager.playlistSource != null }
+            onMain { fixture.player.seekToDefaultPosition(0) }
+            await("cached previous page") { fixture.player.mediaItemCount == 81 }
+            onMain { fixture.player.seekToDefaultPosition(0) }
+            await("beginning of playlist") { fixture.player.mediaItemCount == 99 }
+            assertTrue(provider.requests.isEmpty())
+            onMain { fixture.player.seekToDefaultPosition(97) }
+            await("next source page") { fixture.player.mediaItemCount == 129 }
+            val expected = (0..60).map(::mediaId) + listOf(mediaId(61), "42") + (61..125).map(::mediaId) + mediaId(179)
+            onMain {
+                assertEquals(expected, fixture.items().map { it.mediaId })
+                assertFalse(fixture.player.playWhenReady)
+            }
+            assertEquals(listOf(0, 30, 60, 90, 96), provider.requests.map { it.offset })
+        }
+    }
+
+    @Test
+    fun cloudShuffleUsesLocalOrderForAnInsertedTrackFromAnotherProvider() {
+        val provider = ShuffleProvider(total = 90, metadataArtwork = true)
+        val router = SourceRouter(ProviderRegistry(listOf(provider)))
+        val tracks = (0 until 90).map(provider::track)
+        val session = PendingCloudShuffle(provider.id, canonicalIds = tracks.map { it.ref })
+        Fixture(sourceRouter = router, queueSession = { session }).use { fixture ->
+            val player = fixture.player
+            val foreign = Track(TrackRef("other.source", "inserted"), "Inserted track", emptyList())
+            val queue = SourceContentQueue(router, PlaylistRef(provider.id, "playlist"), "Playlist",
+                tracks.take(30), nextCursor = "30", knownTotalCount = tracks.size, mediaItemFactory = fixture::sourceItem)
+            onMain {
+                fixture.manager.setCloudShuffleEnabled(true)
+                fixture.manager.playQueue(queue, playWhenReady = false)
+            }
+            await("source playlist") { player.mediaItemCount == 30 }
+            onMain { fixture.manager.playNext(listOf(fixture.sourceItem(foreign))) }
+            await("foreign track queued next") { player.mediaItemCount == 31 }
+            val entry = onMain { requireNotNull(player.getMediaItemAt(1).queueEntryId) }
+            onMain { fixture.manager.seekToQueueEntry(entry) }
+            await("foreign track selected") { player.currentMediaItem?.queueEntryId == entry }
+            onMain {
+                player.pause()
+                fixture.manager.setShuffleModeEnabled(true)
+            }
+            await("local shuffle includes the entire source and the foreign selection") {
+                player.shuffleModeEnabled && player.mediaItemCount == 91
+            }
+            onMain {
+                val order = fixture.sourceOrder()
+                assertEquals(foreign.ref, order.first())
+                assertEquals(tracks.map { it.ref }.toSet() + foreign.ref, order.toSet())
+                assertEquals(entry, player.currentMediaItem?.queueEntryId)
+                assertFalse(session.requested.isCompleted)
+                fixture.manager.setShuffleModeEnabled(false)
+            }
+            await("sequential mode") { !player.shuffleModeEnabled }
+            onMain { player.seekToDefaultPosition(3) }
+            onMain { fixture.manager.setShuffleModeEnabled(true) }
+            await("the source's own track still requests cloud shuffle") { session.requested.isCompleted }
+        }
+    }
+
+    @Test
+    fun localShuffleIncludesTheWholeLoadedAlbumFromAMiddleWindow() {
+        val provider = ShuffleProvider(total = 120, metadataArtwork = true)
+        val router = SourceRouter(ProviderRegistry(listOf(provider)))
+        Fixture(sourceRouter = router).use { fixture ->
+            val tracks = (0 until 120).map(provider::track)
+            val queue = SourceContentQueue(router, AlbumRef(provider.id, "album"), "Album", tracks,
+                startIndex = 60, hasMore = false, mediaItemFactory = fixture::sourceItem)
+            onMain { fixture.manager.playQueue(queue, playWhenReady = false) }
+            await("bounded album window") { fixture.player.mediaItemCount == 48 }
+            onMain { fixture.manager.setShuffleModeEnabled(true) }
+            await("complete album shuffle") { fixture.player.shuffleModeEnabled && fixture.player.mediaItemCount == 120 }
+            onMain {
+                assertEquals(tracks.map { it.ref }, fixture.items().map { TrackRefCodec.decode(it.mediaId) })
+                assertEquals(tracks[60].ref, TrackRefCodec.decode(requireNotNull(fixture.player.currentMediaItem).mediaId))
+            }
+            assertTrue(provider.requests.isEmpty())
+        }
+    }
+
+    @Test
+    fun fullIdentityShuffleKeepsCanonicalOrderAndRestoredPlaceholdersHydrateFromCatalog() {
+        val provider = ShuffleProvider(total = 180, metadataArtwork = true)
+        val router = SourceRouter(ProviderRegistry(listOf(provider)))
+        val canonical = (0 until 180).map { provider.track(it).ref }
+        val session = PendingCloudShuffle(provider.id, canonicalIds = canonical)
+        val persistence = PlaybackPersistence(InstrumentationRegistry.getInstrumentation().targetContext)
+        val (snapshot, missing) = Fixture(sourceRouter = router, queueSession = { session }).use { fixture ->
+            val queue = SourceContentQueue(router, PlaylistRef(provider.id, "playlist"), "Playlist",
+                (0 until 120).map(provider::track), startIndex = 60, nextCursor = "120",
+                knownTotalCount = 180, mediaItemFactory = fixture::sourceItem)
+            onMain {
+                fixture.manager.setCloudShuffleEnabled(false)
+                fixture.manager.playQueue(queue, playWhenReady = false)
+            }
+            await("middle source window") { fixture.player.mediaItemCount == 48 }
+            onMain {
+                fixture.manager.playNext(listOf(fixture.sourceItem(provider.track(170))))
+                fixture.manager.addToQueue(listOf(fixture.item("43")))
+            }
+            await("duplicate source insertion and local tail") { fixture.player.mediaItemCount == 50 }
+            onMain { fixture.manager.setShuffleModeEnabled(true) }
+            await("full identity shuffle") { fixture.player.shuffleModeEnabled && fixture.player.mediaItemCount == 182 }
+            onMain { fixture.manager.setShuffleModeEnabled(false) }
+            await("sequential queue after shuffle") { !fixture.player.shuffleModeEnabled }
+            onMain {
+                val ids = canonical.map(TrackRefCodec::mediaId)
+                assertEquals(ids.take(61) + ids[170] + ids.drop(61) + "43", fixture.items().map { it.mediaId })
+                val item = fixture.items().first { isPlaceholderMediaItem(it) && it.mediaId in ids.subList(125, 169) }
+                val saved = persistence.capture(fixture.player, "Playlist", isFmMode = false,
+                    sourceContentContext = fixture.manager.captureSourceContentContext())
+                Gson().fromJson(Gson().toJson(saved), PlaybackSnapshot::class.java) to item.mediaId
+            }
+        }
+        Fixture(sourceRouter = router).use { fixture ->
+            onMain {
+                fixture.player.shuffleModeEnabled = false
+                fixture.player.setMediaItems(persistence.restoreItems(snapshot), snapshot.currentIndex, 0L)
+                fixture.manager.restoreSourceContentQueue(snapshot.sourceContentContext, "Playlist")
+            }
+            await("restored identity queue") { fixture.manager.playlistSource != null }
+            val ref = requireNotNull(TrackRefCodec.decode(missing))
+            val job = onMain {
+                val item = fixture.items().single { it.mediaId == missing }
+                assertTrue(isPlaceholderMediaItem(item))
+                fixture.manager.loadMetadataForQueueEntries(listOf(requireNotNull(item.queueEntryId)))
+            }
+            runBlocking { withTimeout(5_000) { job.join() } }
+            assertTrue(ref in provider.catalogRequests)
+            onMain { assertEquals("Track " + ref.trackId.removePrefix("track-"),
+                fixture.items().single { it.mediaId == missing }.mediaMetadata.title.toString()) }
+        }
+    }
+
+    @Test
     fun restoredSourceQueueWaitsForItsPluginAndContinuesWithoutReplacingRestoredPlayback() {
-        val registry = ProviderRegistry(emptyList())
+        val registry = ProviderRegistry(emptyList(), startupPending = true)
         val router = SourceRouter(registry)
         Fixture(sourceRouter = router).use { fixture ->
             val requests = CopyOnWriteArrayList<PageRequest>()
@@ -550,6 +809,7 @@ class PlaybackQueueIntegrationTest {
             }
             assertTrue(requests.isEmpty())
             registry.register(provider())
+            registry.completeInitialization()
             runBlocking {
                 withTimeout(5_000) { while (onMain { fixture.player.mediaItemCount != 9 }) delay(10) }
             }
@@ -563,6 +823,32 @@ class PlaybackQueueIntegrationTest {
                 assertEquals(initial[4].ref, fixture.player.currentMediaItem?.let { TrackRefCodec.decode(it.mediaId) })
             }
             assertTrue(fixture.requests.isEmpty())
+        }
+    }
+
+    @Test
+    fun restoringAfterUninstallReleasesTheQueueForLocalShuffle() {
+        val provider = ShuffleProvider()
+        val registry = ProviderRegistry(listOf(provider))
+        val router = SourceRouter(registry)
+        val initial = (0 until 5).map(provider::track)
+        val queue = SourceContentQueue(router, PlaylistRef(provider.id, "playlist"), "Removed", initial, nextCursor = "5")
+        runBlocking { queue.getInitialStatus() }
+        val context = requireNotNull(queue.snapshotContext(initial.map { it.ref }))
+        registry.unregister(provider.instanceId)
+        Fixture(sourceRouter = router).use { fixture ->
+            onMain {
+                fixture.player.shuffleModeEnabled = false
+                fixture.player.setMediaItems(initial.map(fixture::sourceItem))
+                fixture.manager.restorePlaylistSource(queue.playlistSource)
+                fixture.manager.restoreSourceContentQueue(context, "Removed")
+            }
+            await("missing source owner released") {
+                fixture.manager.playlistSource == null && fixture.manager.captureSourceContentContext() == null
+            }
+            onMain { fixture.manager.setShuffleModeEnabled(true) }
+            await("shuffle available for restored entries") { fixture.player.shuffleModeEnabled }
+            assertEquals(initial.size, onMain { fixture.player.mediaItemCount })
         }
     }
 
@@ -1825,7 +2111,7 @@ class PlaybackQueueIntegrationTest {
                 onMain {
                     val order = fixture.player.playbackOrderIndices()
                     val currentPosition = order.indexOf(fixture.player.currentMediaItemIndex)
-                    assertEquals(expectedHistory.size - 1, currentPosition)
+                    assertEquals("Shuffle history after $result, selected new entry: $selectNewEntry", expectedHistory.size - 1, currentPosition)
                     assertEquals(expectedHistory, order.take(currentPosition + 1).map { fixture.player.getMediaItemAt(it).queueEntryId })
                     assertEquals(350L, fixture.player.currentPosition)
                     assertFalse(fixture.player.playWhenReady)

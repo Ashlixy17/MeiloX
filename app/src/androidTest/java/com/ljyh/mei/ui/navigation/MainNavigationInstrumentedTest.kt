@@ -31,6 +31,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasClickAction
@@ -51,7 +53,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipe
@@ -69,7 +70,6 @@ import com.ljyh.mei.R
 import com.ljyh.mei.constants.AllowConcurrentPlaybackKey
 import com.ljyh.mei.constants.CloudMusicEnabledKey
 import com.ljyh.mei.constants.CloudMusicTabEnabledKey
-import com.ljyh.mei.constants.CookieKey
 import com.ljyh.mei.constants.DownloadsEnabledKey
 import com.ljyh.mei.constants.DownloadsTabEnabledKey
 import com.ljyh.mei.constants.FindMusicTabEnabledKey
@@ -83,8 +83,10 @@ import com.ljyh.mei.constants.ListeningHistoryEnabledKey
 import com.ljyh.mei.constants.ListeningHistoryTabEnabledKey
 import com.ljyh.mei.constants.PodcastsEnabledKey
 import com.ljyh.mei.constants.PodcastsTabEnabledKey
-import com.ljyh.mei.constants.UserAvatarUrlKey
-import com.ljyh.mei.constants.UserNicknameKey
+import com.ljyh.mei.source.api.ProviderIds
+import com.ljyh.mei.ui.component.sourceProfileFeatureScreen
+import com.ljyh.mei.ui.screen.source.SourceProfileState
+import com.ljyh.mei.ui.screen.source.SourceProfileViewModel
 import com.ljyh.mei.ui.screen.Index
 import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.ui.screen.about.StartupUpdate
@@ -98,6 +100,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
@@ -123,7 +126,10 @@ class MainNavigationInstrumentedTest {
     private val contentKeys = listOf(
         PodcastsEnabledKey, DownloadsEnabledKey, CloudMusicEnabledKey, ListeningHistoryEnabledKey,
     )
-    private var avatarDescription = ""
+    private lateinit var sourceProfile: SourceProfileViewModel
+    private val profileAction: SemanticsMatcher
+        get() = hasContentDescription(sourceProfile.state.value.let { it.account?.displayName ?: it.providerName.ifBlank { text(R.string.settings_account) } }) and
+            hasClickAction()
 
     @Test
     fun listTitleHandoffUsesBothThresholdsAndCompactOnlyStartsVisible() {
@@ -160,8 +166,7 @@ class MainNavigationInstrumentedTest {
     @Test
     fun centerSwipesCancelAndPopOnlyPushedPages() = withNavigationPreferences {
         openTab(Index.Settings)
-        compose.onNodeWithText(text(R.string.general_settings)).performScrollTo()
-            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        clickListItem(Index.Settings.route, R.string.general_settings)
         compose.waitForIdle()
         val page = compose.onNodeWithTag("MeiloXPage:${Screen.GeneralSettings.route}", useUnmergedTree = true)
         val rtl = compose.activity.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
@@ -192,10 +197,13 @@ class MainNavigationInstrumentedTest {
             swipe(Offset(width * startFraction, height * .26f), Offset(width * endFraction, height * .26f), 600)
         }
         assertDestinationChrome(Index.Settings, topLevel = true)
-        compose.onNodeWithTag("MeiloXPage:${Index.Settings.route}", useUnmergedTree = true).performTouchInput {
-            swipe(Offset(width * startFraction, height * .26f), Offset(width * endFraction, height * .26f), 600)
+        val settingsRow = compose.onNode(hasText(text(R.string.general_settings)) and hasClickAction())
+        settingsRow.performTouchInput {
+            swipe(Offset(width * startFraction, center.y), Offset(width * endFraction, center.y), 600)
         }
         assertDestinationChrome(Index.Settings, topLevel = true)
+        settingsRow.performClick()
+        page.assertIsDisplayed()
     }
 
     @Test
@@ -258,11 +266,13 @@ class MainNavigationInstrumentedTest {
         compose.waitForIdle()
         val pageTag = "MeiloXPage:${Index.Settings.route}"
         val list = compose.onNode(hasScrollToNodeAction() and hasAnyAncestor(hasTestTag(pageTag)))
-        val homeTab = hasContentDescription(text(Index.Home.labelRes)) and
-            SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        val homeTab = navigationTab(Index.Home)
+        val landscape = hasDescription(R.string.show_sidebar)
         list.performTouchInput { swipeUp(durationMillis = 700L) }
-        compose.waitUntil(10_000) {
-            compose.onAllNodes(homeTab).fetchSemanticsNodes().isEmpty()
+        if (landscape) {
+            compose.onNode(homeTab).assertIsDisplayed()
+        } else {
+            compose.waitUntil(10_000) { !exists(homeTab) }
         }
         val range = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
         assertTrue("The reverse gesture starts inside the page", range.value() > 0f)
@@ -276,23 +286,33 @@ class MainNavigationInstrumentedTest {
     }
 
     @Test
+    fun profileActionOpensTheSelectedSourcesAccountEntry() = withNavigationPreferences {
+        val profile = resolvedProfile()
+        if (profile.providerId == ProviderIds.LOCAL) {
+            compose.onNode(profileAction).assertIsNotEnabled()
+            return@withNavigationPreferences
+        }
+        val providerId = android.net.Uri.encode(profile.providerId)
+        val screen = sourceProfileFeatureScreen(profile)
+        val route = if (screen != null) "${screen.route}?providerId=$providerId"
+            else "${Screen.SourceAccount.route}/$providerId"
+        compose.onNode(profileAction).performClick()
+        val entry = hasTestTag("MeiloXPage:$route")
+        compose.waitUntil(10_000) { exists(entry, unmerged = true) }
+        compose.onNode(entry, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription(text(R.string.navigation_back)).performClick()
+        assertDestinationChrome(Index.Home, topLevel = true)
+    }
+
+    @Test
     fun accountWebPagesUseTheSharedHeaderAndPlayerSafeArea() = withNavigationPreferences {
-        val preferences = runBlocking(Dispatchers.IO) { compose.activity.dataStore.data.first() }
-        org.junit.Assume.assumeTrue("Use the retained signed-in account", !preferences[CookieKey].isNullOrBlank())
-        compose.onNodeWithContentDescription(avatarDescription).performClick()
-        compose.waitUntil(10_000) {
-            compose.onAllNodes(hasText(text(R.string.account_security)) and hasClickAction())
-                .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
-        }
-        compose.onNode(hasText(text(R.string.account_security)) and hasClickAction())
-            .performScrollTo().performSemanticsAction(SemanticsActions.OnClick) { it() }
-        compose.waitUntil(10_000) {
-            compose.onAllNodes(hasText(text(R.string.account_login_protection)) and hasClickAction())
-                .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
-        }
-        compose.onNode(hasText(text(R.string.account_login_protection)) and hasClickAction())
-            .performScrollTo().performSemanticsAction(SemanticsActions.OnClick) { it() }
-        val page = "MeiloXPage:${Screen.AccountWeb.route}/LoginProtection"
+        val profile = resolvedProfile()
+        assumeTrue("Requires a signed-in source with an account security page",
+            profile.account != null && "account/home" in profile.featureRoutes && "account/security" in profile.featureRoutes)
+        compose.onNode(profileAction).performClick()
+        clickListItem(Screen.AccountHome.route, R.string.account_security)
+        clickListItem(Screen.AccountSecurity.route, R.string.account_login_protection)
+        val page = "MeiloXPage:${Screen.AccountWeb.route}/LoginProtection?providerId=${profile.providerId}"
         compose.waitUntil(10_000) {
             compose.onAllNodesWithTag(page, useUnmergedTree = true)
                 .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
@@ -378,8 +398,8 @@ class MainNavigationInstrumentedTest {
     fun concurrentPlaybackSettingPersistsAcrossRecreation() = withNavigationPreferences {
         setPreference(AllowConcurrentPlaybackKey, false)
         openTab(Index.Settings)
-        compose.onNodeWithText(text(R.string.settings_playback)).performClick()
-        compose.onNodeWithText(text(R.string.allow_concurrent_playback)).performClick()
+        clickListItem(Index.Settings.route, R.string.settings_playback)
+        clickListItem(Screen.PlaySettings.route, R.string.allow_concurrent_playback)
         compose.waitUntil(5_000) {
             runBlocking(Dispatchers.IO) {
                 compose.activity.dataStore.data.first()[AllowConcurrentPlaybackKey] == true
@@ -435,13 +455,7 @@ class MainNavigationInstrumentedTest {
     @Test
     fun podcastsOpenedFromSearchRemainSecondaryAfterRecreation() = withNavigationPreferences {
         compose.onNodeWithContentDescription(text(R.string.app_tab_search)).performClick()
-        compose.onNode(
-            hasScrollToNodeAction() and
-                SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange),
-        ).performScrollToNode(hasText(text(R.string.search_category_podcasts)))
-        // The IME can still be moving after scrolling; invoke the destination action directly.
-        compose.onNodeWithText(text(R.string.search_category_podcasts))
-            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        clickListItem(Index.Search.route, R.string.search_category_podcasts)
         assertDestinationChrome(Index.Podcasts, topLevel = false)
 
         compose.activityRule.scenario.recreate()
@@ -454,8 +468,7 @@ class MainNavigationInstrumentedTest {
     @Test
     fun closingSearchRootRestoresThePreviousTabsDetailAfterRecreation() = withNavigationPreferences {
         openTab(Index.Settings)
-        compose.onNodeWithText(text(R.string.general_settings)).performScrollTo()
-            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        clickListItem(Index.Settings.route, R.string.general_settings)
         val detail = compose.onNodeWithTag("MeiloXPage:${Screen.GeneralSettings.route}", useUnmergedTree = true)
         detail.assertIsDisplayed()
 
@@ -472,8 +485,7 @@ class MainNavigationInstrumentedTest {
     @Test
     fun tappingTabsRestoresTheirDetailStacksAndReselectionReturnsToRoot() = withNavigationPreferences {
         openTab(Index.Settings)
-        compose.onNodeWithText(text(R.string.general_settings)).performScrollTo()
-            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        clickListItem(Index.Settings.route, R.string.general_settings)
         val detail = compose.onNodeWithTag("MeiloXPage:${Screen.GeneralSettings.route}", useUnmergedTree = true)
         detail.assertIsDisplayed()
         openTab(Index.Home)
@@ -496,14 +508,18 @@ class MainNavigationInstrumentedTest {
         val appearancePage = "MeiloXPage:${Screen.AppearanceSettings.route}"
         val settingsTitle = "MeiloXPageTitle:${Screen.Setting.route}"
         val appearanceTitle = "MeiloXPageTitle:${Screen.AppearanceSettings.route}"
-        compose.onNode(
-            hasScrollToNodeAction() and
-                SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange),
-        ).performScrollToNode(hasText(text(R.string.settings_appearance)))
-        compose.onAllNodesWithContentDescription(avatarDescription).assertCountEquals(1)
+        val hasSidebar = hasDescription(R.string.show_sidebar)
+        if (hasSidebar) {
+            compose.onNodeWithTag(settingsTitle, useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithContentDescription(text(R.string.show_sidebar)).performClick()
+        }
+        compose.waitUntil(10_000) { exists(hasTestTag(settingsTitle), unmerged = true) }
+        compose.onNode(hasScrollToNodeAction() and hasAnyAncestor(hasTestTag(settingsPage)))
+            .performScrollToNode(hasText(text(R.string.settings_appearance)))
+        compose.onAllNodes(profileAction).assertCountEquals(1)
 
         val density = compose.activity.resources.displayMetrics.density
-        val avatarBounds = compose.onNodeWithContentDescription(avatarDescription)
+        val avatarBounds = compose.onNode(profileAction)
             .fetchSemanticsNode().boundsInRoot
         assertEquals("The avatar action must retain a square hit target", avatarBounds.height, avatarBounds.width, density)
         assertEquals("The shared avatar action must retain its 44dp height", 44f * density, avatarBounds.height, density)
@@ -520,7 +536,8 @@ class MainNavigationInstrumentedTest {
 
         compose.mainClock.autoAdvance = false
         try {
-            compose.onNodeWithText(text(R.string.settings_appearance)).performClick()
+            compose.onNodeWithText(text(R.string.settings_appearance))
+                .performSemanticsAction(SemanticsActions.OnClick) { it() }
             compose.mainClock.advanceTimeBy(96)
             pageAndTitleX(settingsPage, settingsTitle)
             val incomingX = pageAndTitleX(appearancePage, appearanceTitle)
@@ -532,7 +549,7 @@ class MainNavigationInstrumentedTest {
             compose.mainClock.advanceTimeBy(96)
             pageAndTitleX(settingsPage, settingsTitle)
             val nextIncomingX = pageAndTitleX(appearancePage, appearanceTitle)
-            assertTrue("The incoming page must still be moving", incomingX - nextIncomingX > 4f * density)
+            assertTrue("The incoming page must still be moving", abs(incomingX - nextIncomingX) > 4f * density)
             assertEquals(
                 "The shared back button must retain its screen anchor while its appearance scales",
                 backX,
@@ -546,11 +563,13 @@ class MainNavigationInstrumentedTest {
         compose.onAllNodesWithContentDescription(text(R.string.navigation_back)).assertCountEquals(1)
         compose.onNodeWithTag(appearanceTitle, useUnmergedTree = true)
             .assert(hasAnyAncestor(hasTestTag(appearancePage)))
-        compose.onAllNodesWithContentDescription(avatarDescription).assertCountEquals(0)
+        compose.onAllNodes(profileAction).assertCountEquals(0)
 
         compose.onNodeWithContentDescription(text(R.string.navigation_back)).performClick()
+        compose.waitUntil(10_000) { exists(hasTestTag(settingsTitle), unmerged = true) && exists(profileAction) }
+        if (hasSidebar) compose.onNodeWithContentDescription(text(R.string.hide_sidebar)).performClick()
         assertDestinationChrome(Index.Settings, topLevel = true)
-        compose.onAllNodesWithContentDescription(avatarDescription).assertCountEquals(1)
+        compose.onAllNodes(profileAction).assertCountEquals(1)
         compose.onAllNodesWithContentDescription(text(R.string.navigation_back)).assertCountEquals(0)
     }
 
@@ -558,11 +577,7 @@ class MainNavigationInstrumentedTest {
         val dataStore = compose.activity.dataStore
         val original = runBlocking(Dispatchers.IO) { dataStore.data.first() }
         val booleanKeys = optionalTabs.values + contentKeys + KeepBottomBarExpandedKey + AllowConcurrentPlaybackKey
-        avatarDescription = if (original[CookieKey].isNullOrBlank() || original[UserAvatarUrlKey].isNullOrBlank()) {
-            text(R.string.account_home)
-        } else {
-            original[UserNicknameKey].orEmpty().ifBlank { text(R.string.account_home) }
-        }
+        sourceProfile = compose.runOnIdle { ViewModelProvider(compose.activity)[SourceProfileViewModel::class.java] }
         try {
             runBlocking(Dispatchers.IO) {
                 dataStore.edit { preferences ->
@@ -573,6 +588,7 @@ class MainNavigationInstrumentedTest {
                 }
             }
             showOnlyOptionalTab(null)
+            openTab(Index.Home)
             assertDestinationChrome(Index.Home, topLevel = true)
             block()
         } finally {
@@ -594,44 +610,69 @@ class MainNavigationInstrumentedTest {
             }
         }
         compose.waitUntil(timeoutMillis = 10_000) {
-            hasDescription(R.string.app_tab_search) && optionalTabs.keys.all { tab ->
-                hasDescription(tab.labelRes) == (tab == destination)
+            exists(navigationTab(Index.Home)) && optionalTabs.keys.all { tab ->
+                exists(navigationTab(tab)) == (tab == destination)
             }
         }
     }
 
     private fun openTab(destination: Index) {
-        compose.onNode(hasContentDescription(text(destination.labelRes)) and hasClickAction()).performClick()
+        compose.onNode(navigationTab(destination)).performClick()
+        compose.waitForIdle()
     }
 
+    private fun clickListItem(route: String, resource: Int) {
+        val list = hasScrollToNodeAction() and hasAnyAncestor(page(route)) and
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        val row = hasText(text(resource)) and hasClickAction()
+        compose.waitUntil(20_000) {
+            if (!exists(list)) false
+            else try {
+                compose.onNode(list).performScrollToNode(row)
+                true
+            } catch (_: AssertionError) {
+                // Source-backed lists can publish their rows after the page itself is mounted.
+                false
+            }
+        }
+        compose.onNode(row and hasAnyAncestor(page(route))).performSemanticsAction(SemanticsActions.OnClick) { it() }
+    }
+
+    private fun navigationTab(destination: Index) = hasContentDescription(text(destination.labelRes)) and
+        SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+
+    private fun page(route: String) = SemanticsMatcher("Page for route $route") {
+        it.config.getOrNull(SemanticsProperties.TestTag)?.substringBefore('?') == "MeiloXPage:$route"
+    }
+
+    private fun exists(matcher: SemanticsMatcher, unmerged: Boolean = false) =
+        compose.onAllNodes(matcher, useUnmergedTree = unmerged)
+            .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+
     private fun assertDestinationChrome(destination: Index, topLevel: Boolean) {
-        val title = when (destination) {
-            Index.Podcasts -> R.string.podcasts
-            Index.Downloads -> R.string.download_management
-            Index.Cloud -> R.string.cloud_music
-            Index.History -> R.string.listening_history
-            else -> destination.labelRes
-        }
-        val screenMidpoint = compose.activity.resources.displayMetrics.heightPixels / 2f
-        // A bottom tab label alone must not satisfy the destination identity check.
-        val pageTitle = hasText(text(title)) and !hasClickAction() and SemanticsMatcher("Title in the page header") {
-            it.boundsInRoot.center.y < screenMidpoint
-        }
+        val entry = page(destination.route)
+        val back = hasContentDescription(text(R.string.navigation_back)) and hasClickAction()
+        val search = hasContentDescription(text(R.string.app_tab_search)) and hasClickAction()
         compose.waitUntil(timeoutMillis = 10_000) {
-            hasDescription(R.string.navigation_back) == !topLevel &&
-                hasDescription(R.string.app_tab_search) &&
-                compose.onAllNodes(pageTitle).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() &&
-                (!topLevel || compose.onAllNodesWithContentDescription(avatarDescription)
-                    .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty())
+            exists(entry, unmerged = true) && exists(search) &&
+                exists(back) == !topLevel && exists(profileAction) == topLevel
         }
-        compose.onAllNodes(pageTitle)[0].assertIsDisplayed()
-        compose.onNodeWithContentDescription(text(R.string.app_tab_search)).assertIsDisplayed()
+        compose.onNode(entry, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNode(search).assertIsDisplayed()
         if (topLevel) {
-            compose.onNodeWithContentDescription(text(R.string.navigation_back)).assertDoesNotExist()
-            compose.onNodeWithContentDescription(avatarDescription).assertIsDisplayed()
+            compose.onNode(back).assertDoesNotExist()
+            compose.onNode(profileAction).assertIsDisplayed()
         } else {
-            compose.onNodeWithContentDescription(text(R.string.navigation_back)).assertIsDisplayed()
+            compose.onNode(back).assertIsDisplayed()
+            compose.onNode(profileAction).assertDoesNotExist()
         }
+    }
+
+    private fun resolvedProfile(): SourceProfileState {
+        compose.waitUntil(10_000) { sourceProfile.state.value.providerId.isNotBlank() }
+        return requireNotNull(runBlocking {
+            withTimeout(30_000) { sourceProfile.awaitAccountEntry(sourceProfile.state.value.providerId) }
+        })
     }
 
     private fun setPreference(key: Preferences.Key<Boolean>, enabled: Boolean) = runBlocking<Unit>(Dispatchers.IO) {

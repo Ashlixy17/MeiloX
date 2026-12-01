@@ -1425,6 +1425,28 @@ class ScriptPluginPolicyTest {
     private val minimal = """{"id":"example.source","name":"Example","author":"Author","version":"1",
         "apiVersion":1,"capabilities":["catalog.search","playback.resolve"]}"""
 
+    @Test fun migratedSessionKeepsTheCurrentAccountAcrossConfigurationChanges() {
+        val original = mapOf("cookie" to "MUSIC_U=old", "refreshToken" to "old-refresh", "sessionType" to "mobile",
+            "deviceId" to "old-device")
+        val source = BundledSourceProvisioner
+        val active = source.migrateStoredSession(original, mapOf("deviceRegisteredModel" to "test"))
+        assertEquals("MUSIC_U=old", active["cookie"])
+        val config = original - source.sessionFields
+        val changed = config + ("deviceId" to "new-device")
+        assertEquals(active, source.configuredSession(config, active, changed))
+        val refreshed = mapOf("cookie" to "__csrf=fresh; MUSIC_U=old", "csrf" to "fresh")
+        assertEquals(refreshed + mapOf("refreshToken" to "old-refresh", "sessionType" to "mobile"),
+            source.migrateStoredSession(original + ("cookie" to "old"), refreshed))
+        val signedOut = mapOf("cookie" to "")
+        assertEquals(signedOut, source.migrateStoredSession(original, signedOut))
+        assertEquals(signedOut, source.configuredSession(config, signedOut, changed))
+        val switched = mapOf("cookie" to "MUSIC_U=new", "sessionType" to "Web")
+        assertEquals(switched, source.migrateStoredSession(original, switched))
+        assertEquals(switched, source.configuredSession(config, switched, changed))
+        assertEquals(mapOf("cookie" to "MUSIC_U=manual"),
+            source.configuredSession(config, active, changed + ("cookie" to "MUSIC_U=manual")))
+    }
+
     @Test fun trustedBundleMigrationPreservesLegacyMobileIdentityAndFallbackPosition() {
         val values = androidx.datastore.preferences.core.mutablePreferencesOf(
             com.ljyh.mei.constants.CookieKey to "fixture-token==",

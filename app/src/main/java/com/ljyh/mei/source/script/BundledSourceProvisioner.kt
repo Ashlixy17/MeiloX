@@ -2,6 +2,7 @@ package com.ljyh.mei.source.script
 
 import android.content.Context
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
 import com.ljyh.mei.constants.*
 import com.ljyh.mei.data.network.neteaseSessionType
 import com.ljyh.mei.source.api.ProviderIds
@@ -28,6 +29,19 @@ internal object BundledSourceProvisioner {
     )
 
     suspend fun ensure(context: Context, root: File, secrets: PluginSecretStore) {
+        provision(context, root, secrets)
+        // A completed install (or an explicit removal) is authoritative after an upgrade.
+        // Retry cleanup on subsequent starts if the process stopped after committing the install.
+        val previous = context.dataStore.data.first()
+        if (legacyAccountKeys.any { it in previous } || NeteaseNmdiFinalKey in previous) {
+            context.dataStore.edit { values ->
+                legacyAccountKeys.forEach { values.remove(it) }
+                values.remove(NeteaseNmdiFinalKey)
+            }
+        }
+    }
+
+    private suspend fun provision(context: Context, root: File, secrets: PluginSecretStore) {
         recover(root)
         val marker = File(root, MARKER)
         val destination = File(root, NETEASE_ID)
@@ -74,10 +88,11 @@ internal object BundledSourceProvisioner {
         val temporary = unpack(root, bytes)
         try {
             val previous = context.dataStore.data.first()
-            val configuration = legacyConfiguration(previous)
-            // Encrypted writes finish before the source becomes visible to the registry.
-            secrets.write(NETEASE_ID, "config", configuration)
-            secrets.write(NETEASE_ID, "storage", previous[NeteaseDeviceRegisteredModelKey]?.let { mapOf("deviceRegisteredModel" to it) }.orEmpty())
+            val migrated = legacyConfiguration(previous)
+            // Commit the encrypted account before publishing the install or clearing legacy keys.
+            val device = previous[NeteaseDeviceRegisteredModelKey]?.let { mapOf("deviceRegisteredModel" to it) }.orEmpty()
+            secrets.write(NETEASE_ID, "storage", migrated.filterKeys { it in sessionFields } + device)
+            secrets.write(NETEASE_ID, "config", migrated - sessionFields)
             com.ljyh.mei.source.core.SourcePreferences(context.dataStore).update {
                 it.copy(fallbackOrder = legacyOrder(it.fallbackOrder))
             }
@@ -150,11 +165,7 @@ internal object BundledSourceProvisioner {
     }
 
     internal fun sessionState(configuration: Map<String, String>, storage: Map<String, String>): OnlineSessionState {
-        val cookie = (storage["cookie"] ?: configuration["cookie"]).orEmpty().take(16_000)
-        val header = if (cookie.isNotEmpty() && !netEaseCookieFields.containsMatchIn(cookie)) "MUSIC_U=$cookie" else cookie
-        val authenticated = '\r' !in header && '\n' !in header &&
-            header.splitToSequence(';').map(String::trim).firstOrNull { it.startsWith("MUSIC_U=") }
-                ?.removePrefix("MUSIC_U=")?.isNotEmpty() == true
+        val authenticated = accountToken(storage["cookie"] ?: configuration["cookie"]) != null
         val sessionType = storage["sessionType"]?.takeIf(String::isNotEmpty) ?: configuration["sessionType"]
         val kind = when {
             !authenticated -> OnlineSessionKind.None
@@ -162,6 +173,14 @@ internal object BundledSourceProvisioner {
             else -> OnlineSessionKind.Web
         }
         return OnlineSessionState(ProviderIds.NETEASE, authenticated, kind)
+    }
+
+    private fun accountToken(value: String?): String? {
+        val cookie = value.orEmpty().take(16_000)
+        if (cookie.isEmpty() || '\r' in cookie || '\n' in cookie) return null
+        val header = if (netEaseCookieFields.containsMatchIn(cookie)) cookie else "MUSIC_U=$cookie"
+        return header.splitToSequence(';').map(String::trim).firstOrNull { it.startsWith("MUSIC_U=") }
+            ?.removePrefix("MUSIC_U=")?.takeIf(String::isNotEmpty)
     }
 
     private val netEaseCookieFields = Regex("(^|;\\s*)(MUSIC_U|MUSIC_A|__csrf|NMTID|os|deviceId)=")
@@ -194,6 +213,31 @@ internal object BundledSourceProvisioner {
 
     internal fun matches(bytes: ByteArray): Boolean =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) } == NETEASE_SHA256
+
+    // Keep credentials in plugin-owned storage so logout removes their only fallback.
+    internal val sessionFields = setOf("cookie", "sessionType", "csrf", "musicA", "refreshToken", "userId", "ursAppId")
+
+    private val legacyAccountKeys = listOf(CookieKey, NeteaseCsrfKey, NeteaseMusicAKey, NeteaseRefreshTokenKey,
+        NeteaseUrsAppIdKey, NeteaseSessionTypeKey, UserIdKey, UserNicknameKey, UserAvatarUrlKey, UserPhotoKey,
+        DeviceIdKey, SDeviceIdKey, NeteaseDeviceRegisteredModelKey, NeteaseSecurityIdentityKey, NeteaseLocalDeviceIdKey,
+        NeteaseNmcidKey, NeteaseNmdiKey, NeteaseNmtidKey)
+
+    internal fun migrateStoredSession(config: Map<String, String>, storage: Map<String, String>): Map<String, String> {
+        // A server cookie refresh may have copied only the header to storage for the same account.
+        if ("cookie" in storage) {
+            val token = accountToken(storage["cookie"]) ?: return storage
+            if (token != accountToken(config["cookie"])) return storage
+        }
+        return config.filterKeys { it in sessionFields } + storage
+    }
+
+    internal fun configuredSession(config: Map<String, String>, storage: Map<String, String>,
+        values: Map<String, String>): Map<String, String> {
+        val updates = values.filterKeys { it in sessionFields }
+        if ("cookie" in updates) return updates
+        val changedConfigKeys = (values.keys + config.keys).filter { it !in sessionFields && config[it] != values[it] }
+        return storage - changedConfigKeys.toSet() + updates
+    }
 
     internal fun legacyConfiguration(preferences: Preferences): Map<String, String> = buildMap {
         val musicU = preferences[CookieKey].orEmpty()

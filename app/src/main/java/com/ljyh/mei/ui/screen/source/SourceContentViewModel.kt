@@ -108,7 +108,7 @@ class SourceContentViewModel internal constructor(
     private val preferences: SourcePreferences,
     private val registry: ProviderRegistry,
     val installedPlugins: StateFlow<List<InstalledPlugin>> = MutableStateFlow(emptyList()),
-    private val configurePlugin: suspend (String, Map<String, String>) -> Unit = { _, _ -> throw SourceException(SourceErrorCode.UNSUPPORTED) },
+    private val clearPluginSession: suspend (MusicProvider, String?) -> Unit = { _, _ -> throw SourceException(SourceErrorCode.UNSUPPORTED) },
     private val features: SourceFeatureClient? = null,
     private val homeCache: SourceHomeFeedCache? = null,
     private val searchIndexDao: SourceTrackSearchIndexDao? = null,
@@ -117,7 +117,7 @@ class SourceContentViewModel internal constructor(
     @Inject constructor(router: SourceRouter, preferences: SourcePreferences, registry: ProviderRegistry,
         plugins: ScriptPluginManager, features: SourceFeatureClient, homeCache: SourceHomeFeedCache,
         searchIndexDao: SourceTrackSearchIndexDao, artistLogos: AppleArtistLogoResolver) :
-        this(router, preferences, registry, plugins.installed, { id, values -> plugins.configure(id, values); Unit },
+        this(router, preferences, registry, plugins.installed, plugins::clearSession,
             features, homeCache, searchIndexDao, artistLogos)
     val providers = registry.providers
     val contentRevision = router.contentRevision
@@ -1279,8 +1279,7 @@ class SourceContentViewModel internal constructor(
             }
             bound.logout()
         } else {
-            val pluginId = pluginId(providerId) ?: throw SourceException(SourceErrorCode.UNSUPPORTED)
-            configurePlugin(pluginId, emptyMap())
+            clearPluginSession(owner, revision)
         }
     }
 

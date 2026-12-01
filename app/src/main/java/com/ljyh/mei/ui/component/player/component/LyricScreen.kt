@@ -194,6 +194,7 @@ fun LyricScreen(
     val mainLyricAnchor = mainLyricAnchorFraction ?: if (centerMainLyric) 0.5f else null
     val autoMix = LocalAutoMixVisuals.current?.takeIf { active && contentVisible }
     val lyricManager = playerConnection.service.lyricManager
+    val managerLyrics by lyricManager.lyricData.collectAsStateWithLifecycle()
     val incomingMetadata = autoMix?.incoming
     val incomingLyrics = if (incomingMetadata != null) {
         val preloaded = remember(lyricManager, incomingMetadata.trackRef) {
@@ -206,7 +207,7 @@ fun LyricScreen(
         autoMix == null && playerConnection.player.currentMediaItem?.metadata?.lyricStorageKey() == it.first
     }
     val foregroundLyricsReady = promotedIncoming != null &&
-        lyricManager.songId == promotedIncoming.first && lyricData == lyricManager.lyricData.value &&
+        lyricManager.songId == promotedIncoming.first && lyricData == managerLyrics &&
         lyricData.source != LyricSource.Loading
     val displayedLyrics = when {
         promotedIncoming == null -> lyricData
@@ -218,7 +219,7 @@ fun LyricScreen(
         else -> lyricData
     }
     val foregroundLyricKey = promotedIncoming?.first
-        ?: lyricManager.songId.takeIf { displayedLyrics == lyricManager.lyricData.value }
+        ?: lyricManager.songId.takeIf { displayedLyrics == managerLyrics }
     val incomingVisible by remember(autoMix, incomingLyrics) {
         derivedStateOf { autoMix != null && incomingLyrics != null && autoMix.lyricProgress() > 0f }
     }

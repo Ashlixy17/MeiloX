@@ -1,16 +1,20 @@
 package com.ljyh.mei.source.script
 
+import com.ljyh.mei.R
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.annotation.Keep
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import com.ljyh.mei.source.api.MusicProvider
+import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.ProviderInstanceId
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.api.SourceStatus
 import com.ljyh.mei.source.core.ProviderRegistry
+import com.ljyh.mei.source.platform.SourceWebProfiles
 import com.ljyh.mei.source.update.CompatibilityMarketEntry
 import com.ljyh.mei.source.update.isNewer
 import com.ljyh.mei.source.update.compatibilityFileId
@@ -93,10 +97,10 @@ class ScriptPluginManager @Inject constructor(
         val incomplete = PluginInstallJournal.recover(root) { fingerprint(it, installed = true) }
         try {
             BundledSourceProvisioner.ensure(context, root, secrets)
-            mutableStartupError.value = if (incomplete.isEmpty()) null else "部分音源安装未完成，可重新导入"
+            mutableStartupError.value = if (incomplete.isEmpty()) null else context.getString(R.string.source_notice_incomplete_install)
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) {
-            mutableStartupError.value = "默认音源恢复失败，可重试或从文件导入"
+            mutableStartupError.value = context.getString(R.string.source_notice_restore_failed)
         }
         root.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith('.') && it.name !in incomplete }.forEach { directory ->
             if (providers.containsKey(directory.name)) return@forEach
@@ -105,8 +109,7 @@ class ScriptPluginManager @Inject constructor(
                 check(manifest.id == directory.name && File(directory, manifest.entry).isFile)
                 val state = readState(directory)
                 changeSource(manifest.id) { gate, revision ->
-                    configurations[manifest.id] = secrets.read(manifest.id, "config")
-                    stores[manifest.id] = secrets.read(manifest.id, "storage")
+                    loadSecrets(manifest)
                     register(manifest, directory, state, gate, revision)
                 }
             } catch (_: Exception) {
@@ -540,8 +543,7 @@ class ScriptPluginManager @Inject constructor(
                         movedPrevious = true
                     }
                     if (!stage.renameTo(destination)) invalid("Unable to activate source package")
-                    configurations[manifest.id] = configurations[manifest.id] ?: secrets.read(manifest.id, "config")
-                    stores[manifest.id] = stores[manifest.id] ?: secrets.read(manifest.id, "storage")
+                    loadSecrets(manifest)
                     diagnostics.remove(manifest.id)
                     register(manifest, destination, state, gate, revision)
                     backup.deleteRecursively()
@@ -580,22 +582,63 @@ class ScriptPluginManager @Inject constructor(
         }
     } }
 
-    suspend fun configure(id: String, values: Map<String, String>) = withContext(Dispatchers.IO) { mutex.withLock {
+    private fun managesNetEaseSession(manifest: PluginManifest): Boolean =
+        manifest.id == BundledSourceProvisioner.NETEASE_ID && manifest.providerId == ProviderIds.NETEASE &&
+            "cookie" in manifest.sessionKeys && "sessionType" in manifest.sessionKeys
+
+    private fun loadSecrets(manifest: PluginManifest) {
+        val id = manifest.id
+        var config = secrets.read(id, "config")
+        var storage = secrets.read(id, "storage")
+        if (managesNetEaseSession(manifest) && config.keys.any { it in BundledSourceProvisioner.sessionFields }) {
+            val migrated = BundledSourceProvisioner.migrateStoredSession(config, storage)
+            if (migrated != storage) secrets.write(id, "storage", migrated)
+            storage = migrated
+            config = config - BundledSourceProvisioner.sessionFields
+            secrets.write(id, "config", config)
+        }
+        stores[id] = storage
+        configurations[id] = config
+    }
+
+    suspend fun configure(id: String, values: Map<String, String>) = updateConfiguration(id, values)
+
+    internal suspend fun clearSession(owner: MusicProvider, accountRevision: String?) {
+        val script = owner as? ScriptMusicProvider ?: throw SourceException(SourceErrorCode.UNSUPPORTED)
+        updateConfiguration(script.manifest.id, emptyMap(), script, accountRevision)
+    }
+
+    private suspend fun updateConfiguration(id: String, values: Map<String, String>,
+        signOutOwner: ScriptMusicProvider? = null, accountRevision: String? = null) = withContext(Dispatchers.IO) { mutex.withLock {
         val previous = providers[id] ?: invalid("Source is not installed")
+        if (signOutOwner != null && previous !== signOutOwner) throw kotlinx.coroutines.CancellationException("Source changed before logout")
         val keys = previous.manifest.config.map { it.key }.toSet()
         if (values.keys.any { it !in keys } || values.values.any { it.length > 8192 }) invalid("Invalid source configuration")
         val directory = File(root, id)
         val state = readState(directory).let { it.copy(revision = it.revision + 1) }
         changeSource(id) { gate, revision ->
             try {
-                // Clear prior account state before changing credentials, even if a later write fails.
-                secrets.write(id, "storage", emptyMap())
-                stores[id] = emptyMap()
-                secrets.write(id, "config", values)
+                val previousConfig = configurations[id].orEmpty()
+                val managed = managesNetEaseSession(previous.manifest)
+                if (signOutOwner != null && previous.accountRevision.value != accountRevision) {
+                    throw kotlinx.coroutines.CancellationException("Source changed before logout")
+                }
+                val config = when {
+                    managed && signOutOwner != null -> previousConfig - BundledSourceProvisioner.sessionFields
+                    managed -> values - BundledSourceProvisioner.sessionFields
+                    else -> values
+                }
+                val storage = if (managed && signOutOwner == null) {
+                    BundledSourceProvisioner.configuredSession(previousConfig, stores[id].orEmpty(), values)
+                } else emptyMap()
+                if (signOutOwner != null || !managed || "cookie" in values) SourceWebProfiles.retire(context, previous.id, previous.instanceId)
+                secrets.write(id, "storage", storage)
+                stores[id] = storage
+                secrets.write(id, "config", config)
                 if (previous.manifest.compatibility == "musicfree" && values != configurations[id].orEmpty()) {
                     compatibilityTrackDirectory(id).deleteRecursively()
                 }
-                configurations[id] = values.toMap()
+                configurations[id] = config.toMap()
                 writeState(directory, state)
                 register(previous.manifest, directory, state, gate, revision)
                 diagnostics.remove(id)
@@ -632,6 +675,7 @@ class ScriptPluginManager @Inject constructor(
         if (id == BundledSourceProvisioner.NETEASE_ID) BundledSourceProvisioner.removed(root)
         changeSource(id) { _, _ ->
             try {
+                SourceWebProfiles.retire(context, provider.id, provider.instanceId)
                 providers.remove(id)
                 registry.unregister(provider.instanceId)
                 File(root, id).let { directory ->
@@ -689,6 +733,9 @@ class ScriptPluginManager @Inject constructor(
             } else null,
             commitCompatibilityTracks = { action -> gate.read(revision, action) },
             onDomainRequest = ::publish,
+            retireWebSession = {
+                gate.read(revision) { SourceWebProfiles.retire(context, manifest.providerId, ProviderInstanceId("script:${manifest.id}:default")) }
+            },
             useBundledNetEaseSession = manifest.id == BundledSourceProvisioner.NETEASE_ID &&
                 BundledSourceProvisioner.usesBundledNetEaseSession(directory),
         )

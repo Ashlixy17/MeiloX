@@ -15,6 +15,18 @@ import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.room.PlaybackHistory
 import com.ljyh.mei.data.model.room.SourceType
 import com.ljyh.mei.di.AppDatabase
+import com.ljyh.mei.di.repository.SongRepository
+import com.ljyh.mei.source.api.ContentType
+import com.ljyh.mei.source.api.PageRequest
+import com.ljyh.mei.source.api.ProviderIds
+import com.ljyh.mei.source.api.TrackRef
+import com.ljyh.mei.source.core.PlaybackResolver
+import com.ljyh.mei.source.core.ProviderRegistry
+import com.ljyh.mei.source.core.SourceRouter
+import com.ljyh.mei.source.core.SourceSettings
+import com.ljyh.mei.source.local.LocalProvider
+import com.ljyh.mei.data.model.toMediaMetadata
+import com.ljyh.mei.data.model.toSourceTrack
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -54,6 +66,7 @@ class LocalLibraryInstrumentedTest {
         }
         val resolver = context.contentResolver
         var fixture: android.net.Uri? = null
+        var primaryFailure: Throwable? = null
         automation.adoptShellPermissionIdentity(permission)
         try {
             val title = "Local library fixture $token"
@@ -138,20 +151,45 @@ class LocalLibraryInstrumentedTest {
                 .filter { it.song.id == fixtureId }.map { it.playedAt }.sorted())
             assertArrayEquals(audio, checkNotNull(resolver.openInputStream(fixtureUri)).use { it.readBytes() })
 
+            val local = LocalProvider(SongRepository(database.songDao()), scannerContext)
+            val registry = ProviderRegistry(listOf(local))
+            val router = SourceRouter(registry)
+            val localTrack = rescanned.toMediaMetadata().toSourceTrack()
+            val origin = localTrack.copy(ref = TrackRef(ProviderIds.NETEASE, "24570001"))
+            database.songDao().insertSong(rescanned.copy(
+                id = origin.ref.trackId, sourceType = SourceType.DOWNLOAD,
+                path = File(testFiles, "download.wav").apply { writeBytes(audio) }.path,
+                providerId = origin.ref.providerId, providerTrackId = origin.ref.trackId,
+            ))
+            val hits = router.search(ProviderIds.LOCAL, candidate.title, ContentType.TRACK)
+            assertEquals(setOf(localTrack.ref, origin.ref), hits.items.map { it.ref }.toSet())
+            assertEquals(listOf(localTrack.ref), local.search(candidate.title, PageRequest()).items.map { it.ref })
+            val settings = SourceSettings(autoFallbackEnabled = true, fallbackOrder = listOf(local.instanceId.value))
+            val fallback = PlaybackResolver(registry, { settings }).resolve(origin, "standard")
+            assertEquals(localTrack.ref, fallback.resolvedTrackRef)
+            assertEquals(rescanned.path, fallback.resource.uri)
+            assertArrayEquals(audio, checkNotNull(resolver.openInputStream(android.net.Uri.parse(fallback.resource.uri))).use { it.readBytes() })
+
             // A cursor opened before deletion must not restore a cleared local path.
             database.songDao().updatePath(fixtureId, null)
             var deletedDuringScan = false
             scanner.scan { state ->
                 if (!deletedDuringScan && state.isScanning && state.total > 0 && state.scanned == 0) {
-                    resolver.delete(fixtureUri, null, null)
+                    if (resolver.delete(fixtureUri, null, null) > 0) fixture = null
                     deletedDuringScan = true
                 }
             }
             assertTrue(deletedDuringScan)
             assertEquals(null, database.songDao().getById(fixtureId)?.path)
+        } catch (error: Throwable) {
+            primaryFailure = error
+            throw error
         } finally {
             try {
                 fixture?.let { resolver.delete(it, null, null) }
+            } catch (cleanupError: Throwable) {
+                if (primaryFailure == null) throw cleanupError
+                primaryFailure.addSuppressed(cleanupError)
             } finally {
                 database.close()
                 testFiles.deleteRecursively()

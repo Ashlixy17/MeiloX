@@ -64,7 +64,7 @@ internal fun DownloadTrackMenu(
         }
     }
     val items = buildList {
-        if (isCompleted && canPlay) {
+        if (canPlay) {
             add(GlasmioCascadingMenuItem(
                 title = stringResource(R.string.player_play),
                 systemName = "play.fill",

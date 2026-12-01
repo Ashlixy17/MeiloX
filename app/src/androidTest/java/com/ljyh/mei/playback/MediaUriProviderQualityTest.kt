@@ -665,6 +665,25 @@ class MediaUriProviderQualityTest {
     }
 
     @Test
+    fun removedDownloadsFallBackToTheirOnlineTrackForContentAndFileUris() = runBlocking {
+        for (useContentUri in listOf(true, false)) {
+            lateinit var resolver: MediaUriProvider
+            withLocalWave(useContentUri) { uri ->
+                val song = Song("1", "Removed download", emptyList(), "", "", 100,
+                    sourceType = SourceType.DOWNLOAD, path = uri.toString())
+                resolver = provider("{}", localSong = song) { request -> source(request.level, "replacement") }
+                assertEquals(uri, resolver.resolveMediaUri("1", "standard"))
+            }
+            // The fixture deleted the file without updating its download record.
+            assertFalse(resolver.hasLocalSource("1"))
+            assertEquals(null, resolver.getLocalPlaybackInfo("1"))
+            val online = resolver.resolveMediaSource("1", "standard")
+            assertEquals("https://example.test/replacement", online.uri.toString())
+            assertEquals(TrackRef(ProviderIds.NETEASE, "1"), online.resolution?.resolvedTrackRef)
+        }
+    }
+
+    @Test
     fun negativePodcastIdentityNeverOpensTheUnrelatedLocalFile() = runBlocking {
         withLocalWave(false) { uri ->
             val local = Song("local_99", "Local recording", emptyList(), "", "", 100,

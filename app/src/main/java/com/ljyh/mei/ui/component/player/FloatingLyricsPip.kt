@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -127,7 +128,7 @@ fun FloatingLyricsPipScreen(
     val nextLine = lines.getOrNull(activeIndex + 1)
     val title = activeLine?.primaryText()?.takeIf(String::isNotBlank)
         ?: metadata?.title
-        ?: context.getString(R.string.lyrics_waiting)
+        ?: stringResource(R.string.lyrics_waiting)
 
     FloatingLyricsPipContent(
         title = title,

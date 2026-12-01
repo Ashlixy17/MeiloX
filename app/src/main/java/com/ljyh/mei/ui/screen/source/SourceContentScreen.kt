@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -103,8 +104,7 @@ import io.github.neoruaa.glasmio.ui.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flowOf
+import com.ljyh.mei.ui.screen.account.observedAccountRevision
 import kotlinx.coroutines.launch
 
 internal fun navigateSourceContent(nav: MeiNavigator, ref: ContentRef) {
@@ -307,6 +307,7 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
             onMore = { track, anchor -> menu = track to anchor }, menuAnchorState = trackMenuAnchor)
     } else {
         val context = LocalContext.current
+        val resources = LocalResources.current
         val scope = rememberCoroutineScope()
         val ownerKey = Triple(ref, provider, state.accountRevision)
         val selection = rememberDetailSelection(ownerKey)
@@ -348,9 +349,9 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                     originTrackRef = track.ref)
             }
             viewModel.ensureDetailCurrent(snapshot)
-            DownloadManager.enqueue(context, songs, snapshot.title,
+            val queued = DownloadManager.enqueue(context, songs, snapshot.title,
                 playlistId = "source:${Uri.encode(ref.providerId)}:${ref.type.wireName}:${Uri.encode(ref.contentId)}", downloadPath = downloadPath)
-            Toast.makeText(context, context.getString(R.string.detail_download_queued, songs.size), Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, resources.getString(R.string.detail_download_queued, queued), Toast.LENGTH_SHORT).show()
         }
         fun prepareDownload(quality: MusicQuality? = null, ids: Set<String>? = null, prepared: SourceDetailTracks? = null) {
             if (bulkJob?.isActive == true) return
@@ -481,7 +482,7 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                                 putExtra(Intent.EXTRA_SUBJECT, title)
                                 putExtra(Intent.EXTRA_TEXT, listOfNotNull(title, link).joinToString("\n"))
                             }
-                            context.startActivity(Intent.createChooser(intent, context.getString(R.string.system_share)))
+                            context.startActivity(Intent.createChooser(intent, resources.getString(R.string.system_share)))
                         }
                     },
                 ))
@@ -1089,7 +1090,7 @@ fun SourcePlaylistEditorScreen(providerId: String, playlistId: String? = null, v
         } }
     }
     GlasmioAlertDialog(visible = message != null, onDismissRequest = viewModel::dismissMessage, title = "操作失败",
-        message = message?.let(::sourceErrorMessage).orEmpty(), buttons = listOf(GlasmioAlertButtonSpec("好", onClick = viewModel::dismissMessage)))
+        message = message?.let { sourceErrorMessage(it) }.orEmpty(), buttons = listOf(GlasmioAlertButtonSpec("好", onClick = viewModel::dismissMessage)))
 }
 
 @Composable
@@ -1123,9 +1124,7 @@ private fun SourcePlaylistPicker(
     var showCreate by remember(track.providerId, provider, state.accountRevision) { mutableStateOf(false) }
     val canCreate = SourceCapability.PLAYLIST_EDIT in provider?.capabilities.orEmpty() &&
         PlaylistEditAction.CREATE in (provider as? PlaylistEditCapability)?.playlistEditActions.orEmpty()
-    val currentAccountRevision by remember(provider) {
-        (provider as? AccountRevisionCapability)?.accountRevision ?: flowOf(null)
-    }.collectAsState(initial = ((provider as? AccountRevisionCapability)?.accountRevision as? StateFlow<String?>)?.value)
+    val currentAccountRevision = (provider as? AccountRevisionCapability)?.accountRevision.observedAccountRevision()
     LaunchedEffect(track) {
         if (asSheet) viewModel.dismissMessage()
         viewModel.open(SourceContentRequest.Library(
@@ -1188,5 +1187,5 @@ private fun SourcePlaylistPicker(
         },
     )
     GlasmioAlertDialog(visible = message != null, onDismissRequest = viewModel::dismissMessage, title = "操作失败",
-        message = message?.let(::sourceErrorMessage).orEmpty(), buttons = listOf(GlasmioAlertButtonSpec("好", onClick = viewModel::dismissMessage)))
+        message = message?.let { sourceErrorMessage(it) }.orEmpty(), buttons = listOf(GlasmioAlertButtonSpec("好", onClick = viewModel::dismissMessage)))
 }

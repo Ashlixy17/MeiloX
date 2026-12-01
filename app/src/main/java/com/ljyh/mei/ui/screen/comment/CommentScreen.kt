@@ -36,7 +36,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -81,7 +81,7 @@ import com.ljyh.mei.ui.screen.comment.component.CommentSortAction
 @Composable
 fun CommentScreen(songId: String, viewModel: CommentViewModel = hiltViewModel()) {
     val navController = LocalNavController.current
-    val context = LocalContext.current
+    val resources = LocalResources.current
     val density = LocalDensity.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -114,15 +114,15 @@ fun CommentScreen(songId: String, viewModel: CommentViewModel = hiltViewModel())
         }
     }
     LaunchedEffect(songId) { viewModel.openContext(songId) }
-    LaunchedEffect(viewModel) {
+    LaunchedEffect(viewModel, resources) {
         viewModel.events.collect { event ->
             when (event) {
                 CommentEvent.Published -> {
                     focusManager.clearFocus()
                     keyboard?.hide()
-                    snackbar.showSnackbar(context.getString(R.string.comment_published))
+                    snackbar.showSnackbar(resources.getString(R.string.comment_published))
                 }
-                is CommentEvent.LikeFailed -> snackbar.showSnackbar(context.getString(R.string.comment_action_failed, event.message))
+                is CommentEvent.LikeFailed -> snackbar.showSnackbar(resources.getString(R.string.comment_action_failed, event.message))
             }
         }
     }

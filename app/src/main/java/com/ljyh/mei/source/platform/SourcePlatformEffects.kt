@@ -41,7 +41,7 @@ class SourcePlatformEffects @Inject constructor(
     @ApplicationContext private val context: Context,
     private val registry: ProviderRegistry,
 ) : SourceHostEffectHandler {
-    val web = SourceWebEffects()
+    val web = SourceWebEffects(context)
     private val interactive = Mutex()
     private val mutablePending = MutableStateFlow<SourcePlatformRequest?>(null)
     val pending = mutablePending.asStateFlow()

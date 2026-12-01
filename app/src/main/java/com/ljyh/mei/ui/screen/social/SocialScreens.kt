@@ -418,6 +418,7 @@ fun ConversationScreen(userId: String, viewModel: ConversationViewModel = hiltVi
     val navController = LocalNavController.current
     val playerConnection = LocalPlayerConnection.current
     val context = LocalContext.current
+    val copyContentLabel = stringResource(R.string.message_copy_content)
     val currentUser = state.currentUserId
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     var draft by remember { mutableStateOf("") }
@@ -510,7 +511,7 @@ fun ConversationScreen(userId: String, viewModel: ConversationViewModel = hiltVi
                             setClipboard(
                                 context,
                                 message.payload.summary,
-                                context.getString(R.string.message_copy_content),
+                                copyContentLabel,
                             )
                         },
                     ) { openMenu ->

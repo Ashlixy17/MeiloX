@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -701,7 +700,7 @@ class SourceCompatibilityInstrumentedTest {
         }
     }
 
-    @Test fun v18MigrationKeepsRelationshipsFilesAndLegacyIdentities(): Unit = runBlocking {
+    @Test fun v17MigrationKeepsRelationshipsFilesAndLegacyIdentities(): Unit = runBlocking {
         val name = "source-migration-${UUID.randomUUID()}"
         val offline = File.createTempFile("source-migration-", ".audio", context.cacheDir)
         val bytes = byteArrayOf(1, 3, 5, 7)
@@ -709,7 +708,7 @@ class SourceCompatibilityInstrumentedTest {
         var migrated: AppDatabase? = null
         try {
             context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { old ->
-                val schema = instrumentation.context.assets.open("source-compatibility/v18.sql")
+                val schema = instrumentation.context.assets.open("source-compatibility/v17.sql")
                     .bufferedReader().use { it.readText() }
                 schema.lineSequence().filter { it.isNotBlank() && !it.startsWith("--") }
                     .forEach { old.execSQL(it) }
@@ -727,17 +726,16 @@ class SourceCompatibilityInstrumentedTest {
                 old.execSQL("INSERT INTO `like` VALUES('42')")
                 old.execSQL("INSERT INTO qqSong VALUES('42','qq-lyric-id','Title','Artist','Album',180000)")
                 old.execSQL("INSERT INTO cached_lyric VALUES('42','[00:00]Lyric',NULL,0,0,'Netease','LRC',99)")
-                old.execSQL("""INSERT INTO download_task VALUES('42','https://audio.example/old','old.flac','flac','COMPLETED',100,'Title','Artist','Album','','lossless','request-1',1,2)""")
+                old.execSQL("""INSERT INTO download_task VALUES('42','https://audio.example/old','old.flac','flac','COMPLETED',100,'Title','Artist','Album','','lossless',1,2)""")
                 old.execSQL("INSERT INTO albums VALUES(100,'Album','',1,1)")
                 old.execSQL("INSERT INTO artists VALUES(200,'Artist',NULL)")
                 old.execSQL("INSERT INTO album_artist_cross_ref VALUES(100,200)")
                 old.execSQL("INSERT INTO color VALUES('cover',123)")
-                old.version = 18
+                old.version = 17
             }
-            val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-                .addMigrations(AppDatabase.MIGRATION_18_19).build().also { migrated = it }
+            val db = AppDatabase.openDatabase(context, name).also { migrated = it }
             val sqlite = db.openHelper.writableDatabase
-            assertEquals(19, sqlite.version)
+            assertEquals(20, sqlite.version)
             val downloaded = checkNotNull(db.songDao().getById("42"))
             assertEquals("netease", downloaded.providerId)
             assertEquals("42", downloaded.providerTrackId)
@@ -754,7 +752,7 @@ class SourceCompatibilityInstrumentedTest {
             assertEquals("qq-lyric-id", db.qqSongDao().getSong("42").first()!!.qid)
             assertEquals("[00:00]Lyric", db.cachedLyricDao().get("42").first()!!.content)
             val download = checkNotNull(db.downloadDao().getBySongId("42"))
-            assertEquals("request-1", download.requestId)
+            assertEquals("", download.requestId)
             assertEquals("netease", download.actualAudioProviderId)
             assertNull(download.actualQuality)
             assertNull(download.resolvedTrackRef)

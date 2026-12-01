@@ -262,7 +262,7 @@ fun PlaylistContent(
                                     } else {
                                         Toast.makeText(
                                             context,
-                                            context.getString(R.string.queue_cannot_remove_last),
+                                            R.string.queue_cannot_remove_last,
                                             Toast.LENGTH_SHORT,
                                         ).show()
                                     }

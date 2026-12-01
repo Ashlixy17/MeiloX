@@ -59,6 +59,7 @@ internal fun MoreAction.availableFor(metadata: MediaMetadata?, provider: MusicPr
     return when (this) {
         MoreAction.ADD_TO_PLAYLIST -> online && SourceCapability.PLAYLIST_EDIT in owner?.capabilities.orEmpty() &&
             PlaylistEditAction.ADD_TRACKS in (owner as? PlaylistEditCapability)?.playlistEditActions.orEmpty()
+        MoreAction.DOWNLOAD -> metadata != null && !metadata.isLocal
         MoreAction.SHARE -> online
         MoreAction.SONG_WIKI -> online && "songWiki" in features["social"].orEmpty()
         MoreAction.COMMENT -> online && "comments" in features["social"].orEmpty()

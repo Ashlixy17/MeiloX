@@ -16,7 +16,7 @@ class SourceHostEffect(val type: String, val parameters: JsonObject) {
 }
 
 sealed interface SourceHostEffectResult {
-    class Success(val result: JsonElement) : SourceHostEffectResult {
+    class Success(val result: JsonElement, internal val ensureCurrent: () -> Unit = {}) : SourceHostEffectResult {
         override fun toString(): String = "SourceHostEffectResult.Success(<redacted>)"
     }
     data class Failure(val code: SourceErrorCode) : SourceHostEffectResult

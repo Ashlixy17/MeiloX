@@ -313,16 +313,7 @@ class PlayerConnection(
     fun seekToPrevious() {
         scope.launch {
             // Await a cold preference cache without blocking input or animation frames.
-            val alwaysPrevious = previousPlayback.filterNotNull().first()
-            if (alwaysPrevious) {
-                if (player.hasPreviousMediaItem()) {
-                    player.seekToPreviousMediaItem()
-                } else {
-                    player.seekTo(0)
-                }
-            } else {
-                player.seekToPrevious()
-            }
+            player.seekToPreviousTrack(previousPlayback.filterNotNull().first())
             if (!player.playWhenReady) player.playWhenReady = true
         }
     }
