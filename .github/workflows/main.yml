@@ -44,7 +44,7 @@ jobs:
           packages: platform-tools
 
       - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
+        run: sdkmanager "platforms;android-37.1" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
 
       - uses: gradle/gradle-build-action@v2
         with:

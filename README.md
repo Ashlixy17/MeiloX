@@ -128,7 +128,7 @@ MeiloX 主体代码以 [GNU General Public License v3](LICENSE) 发布。MeiloX 
 
 ## 从源码构建
 
-使用 JDK 21 和 Android SDK 37。默认从同级 `../Glasmio` 构建最新源码：
+使用 JDK 21 和 Android SDK 37.1。默认从同级 `../Glasmio` 构建最新源码：
 
 ```sh
 git clone https://github.com/NEORUAA/Glasmio.git ../Glasmio

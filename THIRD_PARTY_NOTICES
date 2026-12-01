@@ -23,6 +23,11 @@ Their original copyright and license headers remain applicable. See Glasmio's
 third-party notices for source attribution:
 https://github.com/NEORUAA/Glasmio/blob/main/THIRD_PARTY_NOTICES.md
 
+Glasmio uses SFCompose for static symbol rendering. Its renderer is licensed
+under the Apache License, Version 2.0. Apple's original terms apply to the
+CoreGlyphs symbol assets. Upstream notices:
+https://github.com/Nevodev/SFCompose/blob/4e37eea0b40bb5443bf104d2bc637e706b73a8ad/THIRD_PARTY_NOTICES.md
+
 The Apache license text is available at:
 https://www.apache.org/licenses/LICENSE-2.0
 
@@ -184,7 +189,7 @@ https://github.com/microsoft/onnxruntime
 SF Pro private project resource
 -------------------------------
 SF Pro is an Apple font included in this private, personal-use project as
-`res/font/sf_pro.ttf` so debug and release builds can render the SF Symbols
-glyphs used by MeloX. It must not be extracted or redistributed separately,
+`res/font/sf_pro.ttf` for text, icon measurements, and font-only symbols in
+MeiloX. It must not be extracted or redistributed separately,
 and public distribution of builds requires a fresh review of Apple's font
 license terms. Apple retains all rights in SF Pro.

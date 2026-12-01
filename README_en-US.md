@@ -128,7 +128,7 @@ See [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) for complete source, copyright, l
 
 ## Build from Source
 
-Use JDK 21 and Android SDK 37. By default, the latest Glasmio source is built from the sibling `../Glasmio` directory:
+Use JDK 21 and Android SDK 37.1. By default, the latest Glasmio source is built from the sibling `../Glasmio` directory:
 
 ```sh
 git clone https://github.com/NEORUAA/Glasmio.git ../Glasmio

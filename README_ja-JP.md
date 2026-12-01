@@ -128,7 +128,7 @@ MeiloX の本体コードは [GNU General Public License v3](LICENSE) の下で�
 
 ## ソースからビルド
 
-JDK 21 と Android SDK 37 を使用します。デフォルトでは、同じ階層にある `../Glasmio` から最新のソースをビルドします。
+JDK 21 と Android SDK 37.1 を使用します。デフォルトでは、同じ階層にある `../Glasmio` から最新のソースをビルドします。
 
 ```sh
 git clone https://github.com/NEORUAA/Glasmio.git ../Glasmio
