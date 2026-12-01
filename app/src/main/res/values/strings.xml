@@ -843,6 +843,9 @@
     <string name="album_select_all">Select all</string>
     <string name="album_download_selected">Download selected</string>
     <string name="detail_playlist_menu">Playlist actions</string>
+    <string name="detail_playlist_edit">Edit playlist</string>
+    <string name="detail_playlist_delete">Delete playlist</string>
+    <string name="detail_playlist_delete_confirmation">Delete “%1$s” from your account?</string>
     <string name="playlist_locate_current_track">Locate current song</string>
     <string name="playlist_locate_track_failed">Could not locate the current song</string>
     <string name="detail_playlist_subscribe">Save playlist</string>

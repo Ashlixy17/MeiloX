@@ -843,6 +843,9 @@
     <string name="album_select_all">全选</string>
     <string name="album_download_selected">开始下载</string>
     <string name="detail_playlist_menu">歌单操作</string>
+    <string name="detail_playlist_edit">编辑歌单</string>
+    <string name="detail_playlist_delete">删除歌单</string>
+    <string name="detail_playlist_delete_confirmation">从你的账号中删除“%1$s”？</string>
     <string name="playlist_locate_current_track">定位当前播放歌曲</string>
     <string name="playlist_locate_track_failed">暂时无法定位当前播放歌曲</string>
     <string name="detail_playlist_subscribe">收藏歌单</string>

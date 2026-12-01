@@ -288,10 +288,8 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
     val playlist = (state.detail as? SourceItem.PlaylistItem)?.playlist
     val album = (state.detail as? SourceItem.AlbumItem)?.album
     val tracks = state.items.filterIsInstance<SourceItem.TrackItem>().map { it.track }
-    val actions = playlist?.editableActions.orEmpty()
-    val canReorder = SourceCapability.PLAYLIST_EDIT in provider?.capabilities.orEmpty() &&
-        PlaylistEditAction.REORDER_TRACKS in actions &&
-        PlaylistEditAction.REORDER_TRACKS in (provider as? PlaylistEditCapability)?.playlistEditActions.orEmpty()
+    val actions = state.playlistEditActions(ref, provider)
+    val canReorder = PlaylistEditAction.REORDER_TRACKS in actions
     val title = state.title.ifBlank {
         stringResource(when (ref) {
             is PlaylistRef -> R.string.library_page_playlists
@@ -310,6 +308,7 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
         val resources = LocalResources.current
         val scope = rememberCoroutineScope()
         val ownerKey = Triple(ref, provider, state.accountRevision)
+        var confirmDelete by remember(ownerKey) { mutableStateOf(false) }
         val selection = rememberDetailSelection(ownerKey)
         var pendingDownload by remember(ownerKey) { mutableStateOf<SourceDetailTracks?>(null) }
         var bulkJob by remember(ownerKey) { mutableStateOf<Job?>(null) }
@@ -456,6 +455,10 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
         ).toMutableList().apply {
             if (canReorder) add(2, GlasmioCascadingMenuItem(stringResource(R.string.playlist_order_title), "line.3.horizontal",
                 enabled = !busy && order == null, onClick = { openOrder() }))
+            if (ref is PlaylistRef && PlaylistEditAction.UPDATE in actions) {
+                add(GlasmioCascadingMenuItem(stringResource(R.string.detail_playlist_edit), "pencil",
+                    enabled = !busy, onClick = { navigateSourcePlaylistEditor(nav, ref.providerId, ref) }))
+            }
             if (state.detail?.ref == ref) {
                 val cover = state.artworkUrl
                 if (cover.isNotBlank()) add(GlasmioCascadingMenuItem(
@@ -486,6 +489,10 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                         }
                     },
                 ))
+            }
+            if (ref is PlaylistRef && PlaylistEditAction.DELETE in actions) {
+                add(GlasmioCascadingMenuItem(stringResource(R.string.detail_playlist_delete), "trash",
+                    destructive = true, separatorBefore = true, enabled = !busy, onClick = { confirmDelete = true }))
             }
         }
         SongListDetailScreen(
@@ -582,6 +589,21 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                 SourceTrackActions(menu, { menu = null }, viewModel, playlist = playlist, menuAnchorState = trackMenuAnchor)
             },
         )
+        if (ref is PlaylistRef) {
+            GlasmioAlertDialog(
+                visible = confirmDelete && PlaylistEditAction.DELETE in actions,
+                onDismissRequest = { confirmDelete = false },
+                title = stringResource(R.string.detail_playlist_delete),
+                message = stringResource(R.string.detail_playlist_delete_confirmation, title),
+                buttons = listOf(
+                    GlasmioAlertButtonSpec(stringResource(R.string.cancel), { confirmDelete = false }, GlasmioAlertButtonRole.Cancel),
+                    GlasmioAlertButtonSpec(stringResource(R.string.delete), {
+                        confirmDelete = false
+                        viewModel.deletePlaylist(ref) { nav.navigateUp() }
+                    }, GlasmioAlertButtonRole.Destructive, enabled = !busy),
+                ),
+            )
+        }
         var retainedOrder by remember(ownerKey) { mutableStateOf<PlaylistOrderState<TrackRef>?>(null) }
         order?.let { current -> SideEffect { retainedOrder = current } }
         (order ?: retainedOrder)?.let { current ->

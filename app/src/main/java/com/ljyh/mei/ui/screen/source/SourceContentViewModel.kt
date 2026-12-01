@@ -101,6 +101,14 @@ data class SourceContentState(
     val likedPlaylist: SourcePlaylist? = null,
 )
 
+internal fun SourceContentState.playlistEditActions(ref: ContentRef, provider: MusicProvider?): Set<PlaylistEditAction> {
+    val playlist = (detail as? SourceItem.PlaylistItem)?.playlist ?: return emptySet()
+    val editor = provider as? PlaylistEditCapability ?: return emptySet()
+    if (playlist.ref != ref || providerId != ref.providerId || provider.id != providerId || provider.version != providerVersion ||
+        provider.status != SourceStatus.READY || SourceCapability.PLAYLIST_EDIT !in provider.capabilities || cachedSnapshot) return emptySet()
+    return playlist.editableActions.intersect(editor.playlistEditActions)
+}
+
 /** Every page is pinned to its provider and account; stale work cannot refill a replacement page. */
 @HiltViewModel
 class SourceContentViewModel internal constructor(
@@ -1209,9 +1217,20 @@ class SourceContentViewModel internal constructor(
         }
     }
     fun updatePlaylist(ref: PlaylistRef, title: String, description: String?, onUpdated: () -> Unit = {}) =
-        mutate(ref.providerId, { _: Unit -> onUpdated() }) { owner, revision -> router.updatePlaylist(ref, title, description, revision, owner) }
+        editCurrentPlaylist(ref, PlaylistEditAction.UPDATE, onUpdated) { owner, revision ->
+            router.updatePlaylist(ref, title, description, revision, owner)
+        }
     fun deletePlaylist(ref: PlaylistRef, onDeleted: () -> Unit) =
-        mutate(ref.providerId, { _: Unit -> onDeleted() }) { owner, revision -> router.deletePlaylist(ref, revision, owner) }
+        editCurrentPlaylist(ref, PlaylistEditAction.DELETE, onDeleted) { owner, revision ->
+            router.deletePlaylist(ref, revision, owner)
+        }
+    private fun editCurrentPlaylist(ref: PlaylistRef, action: PlaylistEditAction, onSuccess: () -> Unit,
+        edit: suspend (MusicProvider, String?) -> Unit) {
+        val displayed = state.value
+        val owner = displayedProvider ?: return
+        if (request.value != SourceContentRequest.Detail(ref) || action !in displayed.playlistEditActions(ref, owner)) return
+        mutate(ref.providerId, { _: Unit -> onSuccess() }, owner, displayed.accountRevision, action = edit)
+    }
     internal fun addTrackToPlaylist(ref: PlaylistRef, track: TrackRef, onAdded: () -> Unit) {
         val requested = request.value as? SourceContentRequest.Library ?: return
         val provider = displayedProvider ?: return

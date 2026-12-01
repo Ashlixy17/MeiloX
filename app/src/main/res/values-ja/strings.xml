@@ -838,6 +838,9 @@
   <string name="album_select_all">すべて選択</string>
   <string name="album_download_selected">選択したものをダウンロード</string>
   <string name="detail_playlist_menu">プレイリストのアクション</string>
+  <string name="detail_playlist_edit">プレイリストを編集</string>
+  <string name="detail_playlist_delete">プレイリストを削除</string>
+  <string name="detail_playlist_delete_confirmation">アカウントから「%1$s」を削除しますか？</string>
   <string name="playlist_locate_current_track">現在の曲の位置を表示</string>
   <string name="playlist_locate_track_failed">現在の曲の位置を表示できませんでした</string>
   <string name="detail_playlist_subscribe">プレイリストを保存</string>
