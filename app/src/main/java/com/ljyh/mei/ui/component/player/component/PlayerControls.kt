@@ -28,15 +28,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player.STATE_ENDED
 import androidx.media3.common.util.UnstableApi
+import com.ljyh.mei.R
 import com.ljyh.mei.extensions.togglePlayPause
 import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.ui.component.player.component.applemusic.AppleMusicPlayPauseIcon
 import com.ljyh.mei.ui.component.player.component.applemusic.AppleMusicSkipIcon
+import com.ljyh.mei.ui.component.player.component.applemusic.playbackControlSymbol
 import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class)
@@ -77,6 +82,9 @@ fun PlayerControls(
                 }
             }
             Box(modifier = buttonSlot) {
+                val playPauseLabel = stringResource(
+                    if (isPlaying && playbackState != STATE_ENDED) R.string.player_pause else R.string.player_play,
+                )
                 PlayerTransportButton(
                     onClick = {
                         if (playbackState == STATE_ENDED) {
@@ -86,10 +94,12 @@ fun PlayerControls(
                             playerConnection.player.togglePlayPause()
                         }
                     },
-                    modifier = Modifier.size(buttonTargetSize).align(Alignment.Center),
+                    modifier = Modifier
+                        .size(buttonTargetSize)
+                        .align(Alignment.Center)
+                        .semantics { contentDescription = playPauseLabel },
                 ) {
-                    val systemName = if (playbackState == STATE_ENDED) "arrow.counterclockwise" else if (isPlaying) "pause.fill" else "play.fill"
-                    AppleMusicPlayPauseIcon(systemName)
+                    AppleMusicPlayPauseIcon(playbackControlSymbol(playbackState, isPlaying))
                 }
             }
             Box(modifier = buttonSlot) {

@@ -5,6 +5,7 @@ import androidx.compose.animation.core.TargetBasedAnimation
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import com.ljyh.mei.ui.component.player.miniPlayerSwipeDirection
 import com.ljyh.mei.ui.component.player.state.playerProgressDuration
 import kotlinx.coroutines.cancelAndJoin
@@ -153,7 +154,15 @@ class AppleMusicPlaybackMotionTest {
         assertEquals(2f, repeated.travel.value, 0f)
     }
 
-    @Test fun playPauseOverlapsDuringContractionInBothDirectionsAndReversesContinuously() = runBlocking {
+    @Test fun bufferingOnlyReplacesPauseWhilePlaybackIsRequested() {
+        assertEquals("progress.indicator", playbackControlSymbol(Player.STATE_BUFFERING, true))
+        assertEquals("play.fill", playbackControlSymbol(Player.STATE_BUFFERING, false))
+        assertEquals("pause.fill", playbackControlSymbol(Player.STATE_READY, true))
+        assertEquals("play.fill", playbackControlSymbol(Player.STATE_READY, false))
+        assertEquals("arrow.clockwise", playbackControlSymbol(Player.STATE_ENDED, true, "arrow.clockwise"))
+    }
+
+    @Test fun playPauseAndBufferingSymbolsOverlapAndRetargetContinuously() = runBlocking {
         val clock = BroadcastFrameClock()
         var time = 0L
         suspend fun frames(count: Int) {
@@ -164,38 +173,59 @@ class AppleMusicPlaybackMotionTest {
                 repeat(3) { yield() }
             }
         }
-        for ((source, target) in listOf("pause.fill" to "play.fill", "play.fill" to "pause.fill")) {
-            val motion = AppleMusicPlayPauseMotion(source)
-            val change = launch(clock) { motion.animateTo(target) }
-            frames(5)
-            assertTrue(motion.scale.value in 0.3f..0.5f)
-            assertEquals(2, motion.layers.size)
-            assertTrue(motion.layers.all { it.opacity.value > 0f && it.opacity.value < 1f })
-            change.cancelAndJoin()
-            val interruptedScale = motion.scale.value
-            val interruptedAlphas = motion.layers.map { it.opacity.value }
-            val reverse = launch(clock) { motion.animateTo(source) }
-            frames(1)
-            assertEquals(interruptedScale, motion.scale.value, 0.0001f)
-            motion.layers.forEachIndexed { index, layer ->
-                assertEquals(interruptedAlphas[index], layer.opacity.value, 0.0001f)
-            }
-            frames(40)
-            reverse.join()
-            assertEquals(source, motion.layers.single().icon)
-            assertEquals(1f, motion.layers.single().opacity.value, 0f)
-            assertEquals(1f, motion.scale.value, 0f)
+        val symbols = listOf("play.fill", "pause.fill", "progress.indicator")
+        for (source in symbols) {
+            for (target in symbols - source) {
+                val motion = AppleMusicPlayPauseMotion(source)
+                val change = launch(clock) { motion.animateTo(target) }
+                frames(5)
+                assertTrue(motion.scale.value in 0.3f..0.5f)
+                assertEquals(2, motion.layers.size)
+                assertTrue(motion.layers.all { it.opacity.value > 0f && it.opacity.value < 1f })
+                change.cancelAndJoin()
+                val interruptedScale = motion.scale.value
+                val interruptedAlphas = motion.layers.map { it.opacity.value }
+                val reverse = launch(clock) { motion.animateTo(source) }
+                frames(1)
+                assertEquals(interruptedScale, motion.scale.value, 0.0001f)
+                motion.layers.forEachIndexed { index, layer ->
+                    assertEquals(interruptedAlphas[index], layer.opacity.value, 0.0001f)
+                }
+                frames(40)
+                reverse.join()
+                assertEquals(source, motion.layers.single().icon)
+                assertEquals(1f, motion.layers.single().opacity.value, 0f)
+                assertEquals(1f, motion.scale.value, 0f)
 
-            val complete = launch(clock) { motion.animateTo(target) }
-            frames(9)
-            assertEquals(0f, motion.layers.single { it.icon == source }.opacity.value, 0f)
-            assertTrue(motion.layers.single { it.icon == target }.opacity.value > 0f)
-            frames(32)
-            complete.join()
-            assertEquals(target, motion.layers.single().icon)
-            assertEquals(1f, motion.layers.single().opacity.value, 0f)
-            assertEquals(1f, motion.scale.value, 0f)
+                val complete = launch(clock) { motion.animateTo(target) }
+                frames(9)
+                assertEquals(0f, motion.layers.single { it.icon == source }.opacity.value, 0f)
+                assertTrue(motion.layers.single { it.icon == target }.opacity.value > 0f)
+                frames(32)
+                complete.join()
+                assertEquals(target, motion.layers.single().icon)
+                assertEquals(1f, motion.layers.single().opacity.value, 0f)
+                assertEquals(1f, motion.scale.value, 0f)
+            }
         }
+
+        val motion = AppleMusicPlayPauseMotion("play.fill")
+        val buffering = launch(clock) { motion.animateTo("progress.indicator") }
+        frames(5)
+        buffering.cancelAndJoin()
+        val ready = launch(clock) { motion.animateTo("pause.fill") }
+        frames(5)
+        assertEquals(symbols.toSet(), motion.layers.map { it.icon }.toSet())
+        assertTrue(motion.layers.all { it.opacity.value > 0f })
+        frames(5)
+        for (layer in motion.layers.filter { it.icon != "pause.fill" }) {
+            assertEquals(0f, layer.opacity.value, 0f)
+        }
+        frames(32)
+        ready.join()
+        assertEquals("pause.fill", motion.layers.single().icon)
+        assertEquals(1f, motion.layers.single().opacity.value, 0f)
+        assertEquals(1f, motion.scale.value, 0f)
     }
 
     @Test fun pauseShrinksMonotonicallyToThreeQuarterSizeIn480Milliseconds() {

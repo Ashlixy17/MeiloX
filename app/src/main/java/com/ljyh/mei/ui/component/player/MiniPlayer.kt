@@ -76,6 +76,7 @@ import com.ljyh.mei.extensions.togglePlayPause
 import com.ljyh.mei.ui.component.player.component.applemusic.AppleMusicPlayPauseMotionContent
 import com.ljyh.mei.ui.component.player.component.applemusic.AppleMusicSkipIcon
 import com.ljyh.mei.ui.component.player.component.applemusic.AppleMusicMarqueeText
+import com.ljyh.mei.ui.component.player.component.applemusic.playbackControlSymbol
 import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
@@ -304,12 +305,9 @@ private fun MiniPlayerContent(
                         },
                     ) {
                         AppleMusicPlayPauseMotionContent(
-                            systemName = when {
-                                playbackState == Player.STATE_ENDED -> "arrow.clockwise"
-                                isPlaying -> "pause.fill"
-                                else -> "play.fill"
-                            },
-                            modifier = Modifier.size(22.dp),
+                            systemName = playbackControlSymbol(playbackState, isPlaying, endedSymbol = "arrow.clockwise"),
+                            size = 22.dp,
+                            tint = MaterialTheme.colorScheme.onSurface,
                         ) { icon ->
                             SfIcon(
                                 systemName = icon,

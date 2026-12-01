@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -23,9 +24,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.Player
+import com.ljyh.mei.R
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import kotlin.math.roundToInt
 import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.coroutineScope
@@ -54,9 +62,22 @@ internal fun rememberAppleMusicPlaybackScale(
     }
 }
 
+private const val BufferingSymbol = "progress.indicator"
+
+internal fun playbackControlSymbol(
+    playbackState: Int,
+    playWhenReady: Boolean,
+    endedSymbol: String = "arrow.counterclockwise",
+): String = when {
+    playbackState == Player.STATE_ENDED -> endedSymbol
+    !playWhenReady -> "play.fill"
+    playbackState == Player.STATE_BUFFERING -> BufferingSymbol
+    else -> "pause.fill"
+}
+
 @Composable
 internal fun AppleMusicPlayPauseIcon(systemName: String) {
-    AppleMusicPlayPauseMotionContent(systemName, Modifier.size(44.dp)) { icon ->
+    AppleMusicPlayPauseMotionContent(systemName, size = 44.dp, tint = Color.White) { icon ->
         SfIcon(
             systemName = icon,
             contentDescription = null,
@@ -70,21 +91,32 @@ internal fun AppleMusicPlayPauseIcon(systemName: String) {
 @Composable
 internal fun AppleMusicPlayPauseMotionContent(
     systemName: String,
-    modifier: Modifier = Modifier,
+    size: Dp,
+    tint: Color,
     content: @Composable (String) -> Unit,
 ) {
     val motion = remember { AppleMusicPlayPauseMotion(systemName) }
     LaunchedEffect(systemName) { motion.animateTo(systemName) }
+    val status = if (systemName == BufferingSymbol) {
+        val buffering = stringResource(R.string.player_buffering)
+        Modifier.semantics { stateDescription = buffering }
+    } else Modifier
     Box(
-        modifier.graphicsLayer {
+        Modifier.size(size).then(status).graphicsLayer {
             scaleX = motion.scale.value
             scaleY = motion.scale.value
         },
         contentAlignment = Alignment.Center,
     ) {
         motion.layers.forEach { layer ->
-            Box(Modifier.graphicsLayer { alpha = layer.opacity.value }) {
-                content(layer.icon)
+            key(layer.icon) {
+                Box(Modifier.graphicsLayer { alpha = layer.opacity.value }) {
+                    if (layer.icon == BufferingSymbol) {
+                        MeiloXProgressIndicator(Modifier.clearAndSetSemantics { }, color = tint, size = size)
+                    } else {
+                        content(layer.icon)
+                    }
+                }
             }
         }
     }

@@ -36,6 +36,7 @@ import com.ljyh.mei.extensions.togglePlayPause
 import com.ljyh.mei.ui.component.player.component.applemusic.AppleMusicSkipIcon
 import com.ljyh.mei.ui.component.player.component.applemusic.AppleMusicMarqueeText
 import com.ljyh.mei.ui.component.player.component.applemusic.AppleMusicPlayPauseMotionContent
+import com.ljyh.mei.ui.component.player.component.applemusic.playbackControlSymbol
 import com.ljyh.mei.ui.component.player.component.PlayerTransportButton
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
 import com.ljyh.mei.ui.component.sheet.recordPlayerContent
@@ -154,8 +155,11 @@ internal fun LandscapeMiniPlayer(
                         contentDescription = playPauseDescription
                     },
                 ) {
-                    AppleMusicPlayPauseMotionContent(if (playing) "pause.fill" else "play.fill",
-                        Modifier.size(32.dp)) { symbol ->
+                    AppleMusicPlayPauseMotionContent(
+                        systemName = playbackControlSymbol(playbackState, playing, endedSymbol = "play.fill"),
+                        size = 32.dp,
+                        tint = colors.content,
+                    ) { symbol ->
                         SfIcon(symbol, null, tint = colors.content, size = 32.dp, weight = FontWeight.Bold,
                             modifier = Modifier.absoluteOffset(x = if (symbol == "play.fill") 2.dp else 0.dp))
                     }

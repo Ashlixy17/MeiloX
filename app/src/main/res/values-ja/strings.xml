@@ -471,6 +471,7 @@
   <string name="library_page_history">履歴</string>
   <string name="player_play">再生</string>
   <string name="player_pause">一時停止</string>
+  <string name="player_buffering">バッファリング中</string>
   <string name="player_next">次へ</string>
   <string name="player_playback_error">再生エラー</string>
   <string name="listen_player_unavailable">プレーヤーはまだ利用できません。</string>

@@ -476,6 +476,7 @@
     <string name="library_page_history">歷史</string>
     <string name="player_play">播放</string>
     <string name="player_pause">暫停</string>
+    <string name="player_buffering">緩衝中</string>
     <string name="player_next">下一首</string>
     <string name="player_playback_error">播放錯誤</string>
     <string name="listen_player_unavailable">播放器尚未就緒。</string>
