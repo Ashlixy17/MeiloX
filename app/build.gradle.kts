@@ -220,6 +220,7 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation(libs.mlkit.barcode.scanning)
+    implementation(libs.qr.code.generator)
     implementation(libs.miuix.navigation3.ui.android)
     implementation(libs.miuix.ui.android)
     implementation(libs.androidx.navigation3.runtime)

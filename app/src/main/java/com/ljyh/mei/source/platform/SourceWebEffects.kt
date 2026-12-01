@@ -268,6 +268,7 @@ internal class SourceWebRecipe(
     val userAgentSuffix: String?,
     val clientAppVersion: String?,
     val auth: Boolean,
+    private val allowEmptyCookies: Boolean,
     val domains: Set<String>,
     val pageDomains: Set<String>,
     val cookieHosts: Set<String>,
@@ -275,6 +276,9 @@ internal class SourceWebRecipe(
     val bridgeAliases: Map<String, String>,
     val mappings: List<SourceWebUrlMapping>,
 ) {
+    fun acceptsCookieResult(result: JsonObject): Boolean =
+        !auth || result.getAsJsonObject("cookies")?.let { it.size() > 0 || allowEmptyCookies } == true
+
     fun checkedUrl(value: String, base: String? = null): String = checkedResolvedUrl(value, base, requireGrantedHost = true)
 
     fun checkedRedirectUrl(value: String, base: String? = null): String =
@@ -320,6 +324,10 @@ internal class SourceWebRecipe(
             if (cookieHosts.any { !ScriptNetworkPolicy.isHostAllowed(it, requested) }) denied()
             val names = params.stringSet("cookieNames", 32)
             if (names.any { !Regex("[A-Za-z0-9_.-]{1,80}").matches(it) } || effect.type == "web.auth" && names.isEmpty()) denied()
+            val allowEmptyCookies = effect.type == "web.auth" && params.get("allowEmptyCookies")?.let {
+                if (!it.isJsonPrimitive || !it.asJsonPrimitive.isBoolean) denied()
+                it.asBoolean
+            } == true
             val aliases = params.get("bridgeAliases")?.let { element ->
                 if (!element.isJsonObject || element.asJsonObject.size() > 64) denied()
                 element.asJsonObject.entrySet().associate { (name, value) ->
@@ -338,7 +346,7 @@ internal class SourceWebRecipe(
                 if (!Regex("[A-Za-z0-9][A-Za-z0-9.+_-]*").matches(version)) denied()
             }
             return SourceWebRecipe(params.string("url"), params.optionalString("title", 200).orEmpty(),
-                userAgentSuffix, clientAppVersion, effect.type == "web.auth",
+                userAgentSuffix, clientAppVersion, effect.type == "web.auth", allowEmptyCookies,
                 approved, requested, cookieHosts, names, aliases, mappings).also { it.checkedPageUrl(it.url) }
         }
     }

@@ -600,6 +600,10 @@
     <string name="netease_web_login">網頁端 Cookie 登入</string>
     <string name="source_login_qq">使用 QQ 登入</string>
     <string name="source_login_qr">掃碼登入</string>
+    <string name="source_qr_preparing">正在準備 QR 碼…</string>
+    <string name="source_qr_scan">請用%1$s官方 App 掃描</string>
+    <string name="source_qr_image">登入 QR 碼</string>
+    <string name="source_qr_expired">QR 碼已過期，請重新掃碼登入。</string>
     <string name="qq_music_login_qr_connecting">正在連線至 QQ 音樂…</string>
     <string name="qq_music_login_qr_scan">使用 QQ、微信或 QQ 音樂掃描 QR 碼</string>
     <string name="qq_music_login_qr_confirm">請在掃碼裝置上確認登入</string>

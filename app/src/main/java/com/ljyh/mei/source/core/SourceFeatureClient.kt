@@ -25,15 +25,19 @@ class SourceFeatureClient @Inject constructor(
         bind(preferences.settings.first().preferredBrowseProvider, scopeId, handler)
 
     suspend fun bind(providerId: String, scopeId: String,
-        handler: SourceHostEffectHandler = platform): BoundSourceFeatures {
+        handler: SourceHostEffectHandler = platform, expectedProvider: MusicProvider? = null,
+        expectedAccountRevision: String? = null): BoundSourceFeatures {
         require(scopeId.isNotBlank() && scopeId.length <= 200)
         router.registry.awaitInitialized()
         val owner = router.registry.requireProvider(providerId)
+        if (expectedProvider != null && owner !== expectedProvider) throw CancellationException("Source changed before binding a feature")
         if (owner !is SourceFeatureCapability || SourceCapability.FEATURES !in owner.capabilities) {
             throw SourceException(SourceErrorCode.UNSUPPORTED)
         }
         val revision = (owner as? AccountRevisionCapability)?.accountRevision?.first()
-        if (router.registry.provider(providerId) !== owner) throw CancellationException("Source changed while opening a feature")
+        if (router.registry.provider(providerId) !== owner || expectedProvider != null && revision != expectedAccountRevision) {
+            throw CancellationException("Source or account changed while opening a feature")
+        }
         return BoundSourceFeatures(router, executor, owner, revision, scopeId, handler)
     }
 }

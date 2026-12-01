@@ -105,6 +105,8 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import coil3.compose.AsyncImage
 import com.ljyh.mei.R
+import com.ljyh.mei.source.script.ScriptMusicProvider
+import com.ljyh.mei.source.script.supportsSourceQrLogin
 import com.ljyh.mei.constants.LibraryStyle
 import com.ljyh.mei.constants.LibraryStyleKey
 import com.ljyh.mei.constants.LibraryDefaultPageKey
@@ -1218,6 +1220,8 @@ fun SourceAccountScreen(
                 if ("appQrLogin" in loginActions) {
                     GlasmioListRow(title = stringResource(R.string.source_login_qr), systemName = "qrcode", enabled = !busy,
                         onClick = { viewModel.login(providerId, "appQrLogin") })
+                } else if (supportsSourceQrLogin(loginActions)) {
+                    SourceQrLoginRow(provider as? ScriptMusicProvider, viewModel.features, !busy, onAuthenticated = viewModel::refresh)
                 }
                 if ("webLogin" in loginActions) {
                     GlasmioListRow(title = if (wechat) stringResource(R.string.source_login_qq) else "网页登录",

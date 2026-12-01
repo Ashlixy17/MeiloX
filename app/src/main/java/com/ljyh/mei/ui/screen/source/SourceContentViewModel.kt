@@ -117,7 +117,7 @@ class SourceContentViewModel internal constructor(
     private val registry: ProviderRegistry,
     val installedPlugins: StateFlow<List<InstalledPlugin>> = MutableStateFlow(emptyList()),
     private val clearPluginSession: suspend (MusicProvider, String?) -> Unit = { _, _ -> throw SourceException(SourceErrorCode.UNSUPPORTED) },
-    private val features: SourceFeatureClient? = null,
+    internal val features: SourceFeatureClient? = null,
     private val homeCache: SourceHomeFeedCache? = null,
     private val searchIndexDao: SourceTrackSearchIndexDao? = null,
     private val artistLogos: AppleArtistLogoResolver? = null,

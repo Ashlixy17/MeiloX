@@ -26,6 +26,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.ljyh.mei.R
+import com.ljyh.mei.source.script.ScriptMusicProvider
+import com.ljyh.mei.source.script.supportsSourceQrLogin
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.source.core.*
 import com.ljyh.mei.source.script.InstalledPlugin
@@ -262,6 +264,9 @@ fun SourceManagementScreen(
                                 val failureMessage = stringResource(R.string.qq_music_login_qr_failed)
                                 GlasmioListRow(title = stringResource(R.string.source_login_qr), systemName = "qrcode", enabled = loginEnabled,
                                     onClick = { viewModel.login(plugin.manifest.providerId, "appQrLogin", failureMessage) })
+                            } else if (supportsSourceQrLogin(loginActions)) {
+                                val provider = providers.firstOrNull { it.id == plugin.manifest.providerId } as? ScriptMusicProvider
+                                SourceQrLoginRow(provider, viewModel.features, loginEnabled, onAuthenticated = viewModel.resolver::invalidate)
                             }
                             if ("webLogin" in loginActions) {
                                 GlasmioListRow(title = if (wechat) stringResource(R.string.source_login_qq) else resources.getString(R.string.source_web_login),

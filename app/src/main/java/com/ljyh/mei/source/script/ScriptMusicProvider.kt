@@ -1053,6 +1053,11 @@ internal class ScriptMusicProvider(
                 webAuth?.ensureCurrent?.invoke()
                 val loginAction = if (operation == "feature.invoke" && params.get("feature") == JsonPrimitive("login"))
                     params.get("action")?.asString else null
+                if (loginAction != null && loginAction in qrLoginActions) {
+                    currentCoroutineContext().ensureActive()
+                    verifySourceQrStorage(loginAction, call.result, inputStorage, call.storage ?: inputStorage,
+                        manifest.sessionKeys, allowSessionChange = onSessionCommitted != null)
+                }
                 val logout = loginAction == "logout" && call.result == JsonPrimitive(true)
                 if (logout) retireWebSession()
                 call.storage?.let { values ->

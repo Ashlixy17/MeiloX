@@ -138,7 +138,7 @@ private fun SourceWebPage(page: SourceWebRequest, modifier: Modifier) {
             coroutineScope.launch {
                 try {
                     val cookies = transport?.selectedCookies() ?: JsonObject()
-                    if (page.recipe.auth && (cookies.getAsJsonObject("cookies")?.size() ?: 0) == 0) {
+                    if (!page.recipe.acceptsCookieResult(cookies)) {
                         pageError = true
                         finishing = false
                     } else page.finish(cookies)

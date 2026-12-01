@@ -40,7 +40,7 @@ class SourceManagementViewModel @Inject constructor(
     private val manager: ScriptPluginManager,
     val resolver: PlaybackResolver,
     private val updates: SourceUpdateManager,
-    private val features: SourceFeatureClient,
+    internal val features: SourceFeatureClient,
     private val compatibleSources: CompatibilityMarket,
 ) : ViewModel() {
     val settings = preferences.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SourceSettings())

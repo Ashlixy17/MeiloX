@@ -600,6 +600,10 @@
     <string name="netease_web_login">网页端 Cookie 登录</string>
     <string name="source_login_qq">QQ 登录</string>
     <string name="source_login_qr">扫码登录</string>
+    <string name="source_qr_preparing">正在准备二维码…</string>
+    <string name="source_qr_scan">请用%1$s官方 App 扫码</string>
+    <string name="source_qr_image">登录二维码</string>
+    <string name="source_qr_expired">二维码已过期，请重新扫码登录。</string>
     <string name="qq_music_login_qr_connecting">正在连接 QQ 音乐…</string>
     <string name="qq_music_login_qr_scan">使用 QQ、微信或 QQ 音乐扫码</string>
     <string name="qq_music_login_qr_confirm">请在扫码设备上确认登录</string>

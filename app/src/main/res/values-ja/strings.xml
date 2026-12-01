@@ -595,6 +595,10 @@
   <string name="netease_web_login">Web Cookie でサインイン</string>
   <string name="source_login_qq">QQ でログイン</string>
   <string name="source_login_qr">QR コードでログイン</string>
+  <string name="source_qr_preparing">QR コードを準備中…</string>
+  <string name="source_qr_scan">%1$s の公式アプリでスキャンしてください</string>
+  <string name="source_qr_image">ログイン用 QR コード</string>
+  <string name="source_qr_expired">QR コードの有効期限が切れました。新しいコードでお試しください。</string>
   <string name="qq_music_login_qr_connecting">QQ Music に接続中…</string>
   <string name="qq_music_login_qr_scan">QQ、WeChat、QQ Music でスキャンできます</string>
   <string name="qq_music_login_qr_confirm">スキャンした端末でログインを確認してください</string>

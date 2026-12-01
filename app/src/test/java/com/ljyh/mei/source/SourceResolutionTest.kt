@@ -369,6 +369,20 @@ class SourceResolutionTest {
         val recipe = SourceWebRecipe.parse(SourceHostEffect("web.auth", parameters), owner)
         assertEquals(setOf("SESSION"), recipe.cookieNames)
         assertFalse(owner.toString().contains("private-fixture"))
+        val cookies = com.google.gson.JsonObject().apply { add("cookies", com.google.gson.JsonObject()) }
+        assertFalse(recipe.acceptsCookieResult(cookies))
+        parameters.addProperty("allowEmptyCookies", false)
+        assertFalse(SourceWebRecipe.parse(SourceHostEffect("web.auth", parameters), owner).acceptsCookieResult(cookies))
+        parameters.addProperty("allowEmptyCookies", true)
+        val recovery = SourceWebRecipe.parse(SourceHostEffect("web.auth", parameters), owner)
+        assertTrue(recovery.acceptsCookieResult(cookies))
+        assertFalse(recovery.acceptsCookieResult(com.google.gson.JsonObject()))
+        cookies.getAsJsonObject("cookies").addProperty("SESSION", "fixture")
+        assertTrue(recipe.acceptsCookieResult(cookies))
+        val invalid = parameters.deepCopy().apply { addProperty("allowEmptyCookies", "true") }
+        assertThrows(SourceException::class.java) { SourceWebRecipe.parse(SourceHostEffect("web.auth", invalid), owner) }
+        val missingNames = parameters.deepCopy().apply { remove("cookieNames") }
+        assertThrows(SourceException::class.java) { SourceWebRecipe.parse(SourceHostEffect("web.auth", missingNames), owner) }
         parameters.add("cookieHosts", com.google.gson.JsonArray().apply { add("other.example.com") })
         try { SourceWebRecipe.parse(SourceHostEffect("web.auth", parameters), owner); fail("Cookies may only leave approved page hosts") }
         catch (error: SourceException) { assertEquals(SourceErrorCode.PLUGIN, error.code) }

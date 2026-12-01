@@ -600,6 +600,10 @@
     <string name="netease_web_login">Web Cookie Sign-In</string>
     <string name="source_login_qq">Sign In with QQ</string>
     <string name="source_login_qr">Scan to Sign In</string>
+    <string name="source_qr_preparing">Preparing the QR code…</string>
+    <string name="source_qr_scan">Scan with the official %1$s app</string>
+    <string name="source_qr_image">Sign-in QR code</string>
+    <string name="source_qr_expired">QR code expired. Scan a new code to sign in.</string>
     <string name="qq_music_login_qr_connecting">Connecting to QQ Music…</string>
     <string name="qq_music_login_qr_scan">Scan with QQ, WeChat, or QQ Music</string>
     <string name="qq_music_login_qr_confirm">Confirm sign-in on your scanning device</string>
