@@ -1425,7 +1425,7 @@ class ScriptPluginInstrumentedTest {
     }
 
     @Test
-    fun trackArtworkRecoversAnEvictedDescriptorEvenWhenTheCatalogTrackIsCached() = runBlocking {
+    fun trackArtworkRecoversFromEvictionAndAccountChangesThroughTheCurrentCatalog() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val runtime = ScriptRuntime(context)
         assumeTrue(runtime.supported)
@@ -1437,22 +1437,28 @@ class ScriptPluginInstrumentedTest {
         }
         val id = "org.meilox.artwork-repair-$suffix"
         val manifest = PluginManifest.parse("""{"id":"$id","name":"Artwork repair fixture","author":"Tests",
-            "version":"1","apiVersion":2,"capabilities":["catalog.track"],
-            "permissions":{"network":["api.example.com","cdn.example.com"]}}""")
+            "version":"1","apiVersion":2,"capabilities":["catalog.track","feature.invoke"],
+            "features":{"login":["complete"]},"sessionKeys":["session"],"concurrentReadOperations":["catalog.track"],
+            "permissions":{"network":["api.example.com","cdn.example.com"],"storage":true}}""")
         val registry = ProviderRegistry(emptyList())
         val store = SourceArtworkStore(fixture, registry)
         File(directory, "index.js").writeText("""globalThis.sourcePlugin={
-            'catalog.track':function(p){return {request:{url:'https://api.example.com/track?id='+encodeURIComponent(p.trackId)}};},
+            'catalog.track':function(p,c){return {request:{url:'https://api.example.com/track?id='+encodeURIComponent(p.trackId)+'&session='+c.storage.session}};},
+            'feature.invoke':function(p){return {result:true,storage:{session:p.parameters.session}};},
             onResponse:function(op,r){return JSON.parse(r.body);}
         };""")
+        val session = java.util.concurrent.atomic.AtomicReference(mapOf("session" to "first"))
         val provider = ScriptMusicProvider(manifest, directory, runtime, true, emptyMap(), { true },
-            { emptyMap() }, { emptyMap() }, {}, { fail("Artwork recovery must not fail the source") }, 0,
+            { emptyMap() }, session::get, session::set, { fail("Artwork recovery must not fail the source") }, 0,
             artworkDirectory = File(fixture.cacheDir, "source-artwork/$id"), artworkStore = store).also(registry::register)
         val policy = ScriptMusicProvider::class.java.getDeclaredField("network").apply { isAccessible = true }
             .get(provider) as ScriptNetworkPolicy
         val field = ScriptNetworkPolicy::class.java.getDeclaredField("client").apply { isAccessible = true }
         val original = field.get(policy) as okhttp3.OkHttpClient
         val catalogCalls = java.util.concurrent.atomic.AtomicInteger()
+        val imagePaths = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val pendingCatalog = CompletableDeferred<Unit>()
+        val releaseCatalog = java.util.concurrent.CountDownLatch(1)
         val image = Base64.getDecoder().decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
         )
@@ -1462,14 +1468,27 @@ class ScriptPluginInstrumentedTest {
                 val body = if (request.url.host == "api.example.com") {
                     val trackId = checkNotNull(request.url.queryParameter("id"))
                     val call = catalogCalls.incrementAndGet()
-                    val variant = if (trackId == "rotating" && call == 4) "new" else "original"
-                    """{"trackId":"$trackId","title":"Fixture","artworkUrl":"https://cdn.example.com/$trackId/$variant?token=fixture-private-token"}"""
+                    val current = request.url.queryParameter("session")
+                    if (trackId == "switching" && current == "second") {
+                        pendingCatalog.complete(Unit)
+                        check(releaseCatalog.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                    }
+                    val variant = when (trackId) {
+                        "rotating" -> if (call == 4) "new" else "original"
+                        "private" -> if (current == "second") "new" else "original"
+                        else -> "original"
+                    }
+                    val responseId = if (trackId == "mismatched" && current == "second") "another-track" else trackId
+                    """{"trackId":"$responseId","title":"Fixture","artworkUrl":"https://cdn.example.com/$trackId/$variant?token=fixture-private-token"}"""
                         .toResponseBody()
-                } else image.toResponseBody()
+                } else {
+                    imagePaths.add(request.url.encodedPath)
+                    image.toResponseBody()
+                }
                 Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("Fixture")
                     .body(body).build()
             }.build())
-            withTimeout(30_000) {
+            withTimeout(60_000) {
                 for ((index, trackId) in listOf("stable", "rotating").withIndex()) {
                     val ref = TrackRef(provider.id, trackId)
                     val stale = checkNotNull(provider.getTrack(ref)).artworkUrl
@@ -1498,8 +1517,54 @@ class ScriptPluginInstrumentedTest {
                     assertEquals(repaired, store.resolve(stale, ref))
                     assertEquals(index * 2 + 2, catalogCalls.get())
                 }
+                val refs = listOf("public", "private", "mismatched", "switching").map { TrackRef(provider.id, it) }
+                val old = refs.associateWith { checkNotNull(provider.getTrack(it)).artworkUrl }
+                suspend fun switchTo(account: String) {
+                    provider.invokeFeature("login", "complete", JsonObject().apply { addProperty("session", account) })
+                    assertEquals(account, session.get()["session"])
+                }
+                switchTo("second")
+                val beforeRepair = catalogCalls.get()
+                imagePaths.clear()
+                val (publicCover, privateCover, mismatched, switching) = refs
+                val oldPublic = old.getValue(publicCover)
+                for (ref in listOf(null, TrackRef("other-source", publicCover.trackId))) {
+                    assertEquals(SourceErrorCode.PERMISSION_DENIED,
+                        (runCatching { store.resolve(oldPublic, ref) }.exceptionOrNull() as? SourceException)?.code)
+                }
+                assertEquals(beforeRepair, catalogCalls.get())
+                assertTrue(imagePaths.isEmpty())
+                for (ref in listOf(publicCover, privateCover)) {
+                    val uri = old.getValue(ref)
+                    val first = async { store.resolve(uri, ref) }
+                    val second = async { store.resolve(uri, ref) }
+                    val repaired = first.await()
+                    assertEquals(repaired, second.await())
+                    assertEquals(ref == publicCover, uri == repaired)
+                    assertEquals(repaired, store.resolve(uri, ref))
+                    assertArrayEquals(image, File(java.net.URI(repaired)).readBytes())
+                }
+                assertEquals(beforeRepair + 2, catalogCalls.get())
+                assertEquals(listOf("/public/original", "/private/new"), imagePaths.toList())
+                val wrongTrack = old.getValue(mismatched)
+                assertEquals(SourceErrorCode.INVALID_RESPONSE,
+                    (runCatching { store.resolve(wrongTrack, mismatched) }.exceptionOrNull() as? SourceException)?.code)
+                assertEquals(SourceErrorCode.PERMISSION_DENIED,
+                    (runCatching { store.resolve(wrongTrack) }.exceptionOrNull() as? SourceException)?.code)
+                val pending = async { store.resolve(old.getValue(switching), switching) }
+                try {
+                    pendingCatalog.await()
+                    switchTo("third")
+                    releaseCatalog.countDown()
+                    assertTrue(runCatching { pending.await() }.exceptionOrNull() is CancellationException)
+                    assertEquals(listOf("/public/original", "/private/new"), imagePaths.toList())
+                } finally {
+                    releaseCatalog.countDown()
+                    pending.cancelAndJoin()
+                }
             }
         } finally {
+            releaseCatalog.countDown()
             field.set(policy, original)
             provider.enabled = false
             PluginSecretStore(fixture).delete(id)

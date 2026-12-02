@@ -743,12 +743,16 @@ internal class ScriptMusicProvider(
     }
 
     private suspend fun fetchTrack(ref: TrackRef, read: CatalogRead): Track? {
+        val owner = read.owner
         val result = if (manifest.compatibility == "musicfree") {
             withContext(Dispatchers.IO) { compatibilityTracks?.get(ref.trackId)?.track } ?: return null
         } else invoke("catalog.track", JsonObject().apply { addProperty("trackId", ref.trackId) })
         if (result.isJsonNull) return null
-        return parseCatalogTrack(result.asJsonObject).also {
-            if (it.ref != ref) invalid()
+        // Parsing registers the cover for the current account, so validate ownership and the track first.
+        catalog.ensureOwner(owner) { ensureCatalog(read) }
+        val value = result.asJsonObject
+        if (value.get("trackId")?.takeIf { it.isJsonPrimitive }?.asString != ref.trackId) invalid()
+        return parseCatalogTrack(value).also {
             catalog.putTracks(read.owner, listOf(it)) { ensureCatalog(read) }
         }
     }

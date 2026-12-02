@@ -84,24 +84,25 @@ class SourceArtworkStore @Inject constructor(
         val (id, file) = location(value) ?: unavailable()
         try {
             resolveStored(id, file)
-        } catch (missing: MissingArtworkDescriptor) {
-            if (trackRef == null || trackRef.providerId != missing.source.id) throw missing
+        } catch (repair: ArtworkMetadataRequired) {
+            if (trackRef == null || trackRef.providerId != repair.source.id) throw repair
             // Parsing a fresh track may register this same file, so refresh after releasing its lock.
             singleFlight("repair:$id:${file.name}") {
-                missing.ensureCurrent()
-                val refreshed = missing.source.refreshTrackArtwork(trackRef, missing.identity, missing.revision) { cached ->
+                repair.ensureCurrent()
+                timber.log.Timber.tag("SourceArtwork").d("Refreshing track artwork source=%s reason=%s", id, repair.code)
+                val refreshed = repair.source.refreshTrackArtwork(trackRef, repair.identity, repair.revision) { cached ->
                     location(cached)?.let { (cachedId, cachedFile) ->
-                        cachedId == id && (cachedFile.isFile || descriptor(cachedId, cachedFile)?.account == missing.identity)
+                        cachedId == id && (cachedFile.isFile || descriptor(cachedId, cachedFile)?.account == repair.identity)
                     } == true
-                } ?: throw missing
+                } ?: throw repair
                 val (refreshedId, refreshedFile) = location(refreshed) ?: denied()
                 if (refreshedId != id) denied()
-                resolveStored(refreshedId, refreshedFile, missing).also { missing.ensureCurrent() }
+                resolveStored(refreshedId, refreshedFile, repair).also { repair.ensureCurrent() }
             }
         }
     }
 
-    private suspend fun resolveStored(id: String, file: File, owner: MissingArtworkDescriptor? = null): String =
+    private suspend fun resolveStored(id: String, file: File, owner: ArtworkMetadataRequired? = null): String =
         singleFlight("$id:${file.name}") {
             owner?.ensureCurrent()
             // Downloaded art belongs to retained host metadata, like existing queue and library covers.
@@ -114,9 +115,15 @@ class SourceArtworkStore @Inject constructor(
                 ?: registry.instance(ProviderInstanceId("script:$id:default")) as? ScriptMusicProvider
                 ?: unavailable()
             if (registry.provider(source.id) !== source) unavailable()
-            val descriptor = descriptor(id, file) ?: throw MissingArtworkDescriptor(source)
-            source.ensureArtworkCurrent(descriptor.account)
             val revision = source.accountRevision.value
+            val identity = source.artworkAccountIdentity()
+            val descriptor = descriptor(id, file)
+            if (descriptor == null || descriptor.account != identity) {
+                // Only a current catalog result may authorize a URL from an earlier session.
+                val code = if (descriptor == null) SourceErrorCode.MISSING_PROVIDER else SourceErrorCode.PERMISSION_DENIED
+                throw ArtworkMetadataRequired(source, identity, revision, code)
+            }
+            source.ensureArtworkCurrent(identity)
             coroutineScope {
                 val fetch = async(start = CoroutineStart.LAZY) {
                     source.downloadArtwork(descriptor.url, descriptor.account)
@@ -136,10 +143,12 @@ class SourceArtworkStore @Inject constructor(
             }
         }
 
-    private inner class MissingArtworkDescriptor(val source: ScriptMusicProvider) : SourceException(SourceErrorCode.MISSING_PROVIDER) {
-        val identity = source.artworkAccountIdentity()
-        val revision = source.accountRevision.value
-
+    private inner class ArtworkMetadataRequired(
+        val source: ScriptMusicProvider,
+        val identity: String,
+        val revision: String?,
+        code: SourceErrorCode,
+    ) : SourceException(code) {
         fun ensureCurrent() {
             if (registry.provider(source.id) !== source || source.accountRevision.value != revision) {
                 throw CancellationException("Source artwork owner changed")
