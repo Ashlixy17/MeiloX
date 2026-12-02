@@ -15,6 +15,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.Gson
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.ljyh.mei.AppContext
@@ -65,8 +66,12 @@ class QQMusicSourceInstrumentedTest {
             assertSameUpdateContract(legacy, inspected.manifest, reviewed = true)
             val previousApi2 = inspected.manifest.copy(
                 version = "0.3.6",
+                capabilities = API2_CAPABILITIES + setOf("playback.qualities", "feature.invoke"),
+                linkHosts = emptySet(), catalogBatchSize = 30, concurrentReadOperations = emptySet(),
+                concurrentReadFeatures = mapOf("login" to setOf("sessionState"), "discovery" to setOf("searchSuggestions")),
                 permissions = inspected.manifest.permissions.copy(nativeSdks = emptySet(), effects = setOf("web.auth")),
-                features = inspected.manifest.features + ("login" to (QQ_LOGIN_ACTIONS + "wechatWebLogin")),
+                features = mapOf("login" to (QQ_LOGIN_ACTIONS + "wechatWebLogin"), "discovery" to setOf("searchSuggestions")),
+                featureRoutes = setOf("account/login"),
                 sessionKeys = setOf("cookie", "manualCookieTag"),
             )
             expectRejectedContract { assertSameUpdateContract(previousApi2, inspected.manifest, reviewed = false) }
@@ -130,6 +135,14 @@ class QQMusicSourceInstrumentedTest {
                 val detail = invoke("catalog.track", idParams("trackId", FIXTURE_TRACK))
                 assertEquals(listOf("detail"), stages(detail))
                 assertEquals(first.ref, parser.track(detail.getAsJsonObject("value")).ref)
+                val batch = invoke("catalog.tracks", JsonObject().apply {
+                    add("trackIds", JsonArray().apply { add(FIXTURE_TRACK); add("unavailable"); add(FIXTURE_TRACK) })
+                })
+                assertEquals(listOf("batch-tracks"), stages(batch))
+                assertEquals(listOf(first.ref, first.ref), batch.getAsJsonArray("value").map { parser.track(it.asJsonObject).ref })
+                val link = invoke("links.resolve", idParams("url", "https://y.qq.com/n/ryqq/songDetail/$FIXTURE_TRACK"))
+                assertTrue(stages(link).isEmpty())
+                assertEquals(FIXTURE_TRACK, link.getAsJsonObject("value").getAsJsonObject("contentRef").get("contentId").asString)
                 val lyrics = invoke("lyrics.get", idParams("trackId", FIXTURE_TRACK))
                 assertTrue("lyrics" in stages(lyrics))
                 val lyricText = lyrics.getAsJsonObject("value").get("text").asString
@@ -462,14 +475,15 @@ class QQMusicSourceInstrumentedTest {
         val home = router.getFeed(PROVIDER_ID, FeedKind.HOME, page = page)
         progress("feed.discover")
         val discover = router.getFeed(PROVIDER_ID, FeedKind.DISCOVER, page = page)
-        assertTrue("QQ home must supply catalog sections", home.sections.any { it.items.isNotEmpty() })
+        assertTrue("QQ home must supply recommendations", home.sections.any { it.items.isNotEmpty() || it.cards.isNotEmpty() })
         assertTrue("QQ discovery must supply catalog sections", discover.sections.any { it.items.isNotEmpty() })
         val homeItems = home.sections.flatMap { it.items }
-        val playlist = homeItems.filterIsInstance<SourceItem.PlaylistItem>().firstOrNull { !it.ref.playlistId.startsWith("chart:") }
-        assertNotNull("QQ home must contain a playlist that can be opened", playlist)
+        val playlist = (homeItems + discover.sections.flatMap { it.items }).filterIsInstance<SourceItem.PlaylistItem>()
+            .firstOrNull { !it.ref.playlistId.startsWith("chart:") }
+        assertNotNull("QQ recommendations or discovery must contain a playlist that can be opened", playlist)
         progress("playlist.get / playlist.tracks")
         assertEquals(playlist!!.ref, router.playlist(playlist.ref).ref)
-        assertValidTracks("QQ home playlist", router.playlistTracks(playlist.ref, page).items)
+        assertValidTracks("QQ playlist", router.playlistTracks(playlist.ref, page).items)
         assertTrue("QQ default discovery must retain its official category feed", discover.sections.any { it.id == "category" })
         progress("feed.discover.charts")
         val chartFeed = router.getFeed(PROVIDER_ID, FeedKind.DISCOVER, "charts", page)
@@ -562,7 +576,9 @@ class QQMusicSourceInstrumentedTest {
             previous.permissions.storage == proposed.permissions.storage && previous.permissions.nativeSdks == proposed.permissions.nativeSdks &&
             previous.features == proposed.features && previous.featureRoutes == proposed.featureRoutes &&
             previous.permissions.effects == proposed.permissions.effects && previous.sessionKeys == proposed.sessionKeys &&
-            previous.sessionCookieNames == proposed.sessionCookieNames && previous.linkHosts == proposed.linkHosts
+            previous.sessionCookieNames == proposed.sessionCookieNames && previous.linkHosts == proposed.linkHosts &&
+            previous.concurrentReadOperations == proposed.concurrentReadOperations && previous.concurrentReadFeatures == proposed.concurrentReadFeatures &&
+            previous.catalogBatchSize == proposed.catalogBatchSize
         if (same) return
         assertTrue("Contract changes require explicit qqMusicReviewedUpdate=true", reviewed)
         if (previous.apiVersion == 2) {
@@ -588,6 +604,7 @@ class QQMusicSourceInstrumentedTest {
                     assertEquals(setOf("web.auth"), previous.permissions.effects)
                     assertEquals(setOf("cookie", "manualCookieTag"), previous.sessionKeys)
                 }
+                "0.4.0", "0.4.1", "0.5.0", "0.5.1", "0.6.0" -> assertReviewedApi2Contract(previous)
                 else -> fail("Unreviewed QQ API2 version")
             }
             assertTrue(previous.permissions.storage)
@@ -611,25 +628,61 @@ class QQMusicSourceInstrumentedTest {
     private fun assertReviewedApi2Contract(manifest: PluginManifest) {
         assertEquals(PLUGIN_ID, manifest.id)
         assertEquals(PROVIDER_ID, manifest.providerId)
-        assertEquals("0.4.0", manifest.version)
+        val extended = manifest.version == "0.6.0"
+        val personalizedHome = extended || manifest.version in setOf("0.5.0", "0.5.1")
+        assertTrue("Unknown QQ package version", personalizedHome || manifest.version in setOf("0.4.0", "0.4.1"))
         assertEquals(2, manifest.apiVersion)
         assertEquals("index.js", manifest.entry)
-        assertEquals(API2_CAPABILITIES + setOf("playback.qualities", "feature.invoke"), manifest.capabilities)
+        val extendedOperations = setOf("catalog.tracks", "playlist.reorderTracks", "links.resolve")
+        assertEquals(API2_CAPABILITIES + setOf("playback.qualities", "feature.invoke") +
+            (if (extended) extendedOperations else emptySet()), manifest.capabilities)
         assertEquals(API2_DOMAINS, manifest.permissions.network.toSet())
         assertTrue(manifest.permissions.storage)
         assertEquals(setOf("qqmusic.qrLogin"), manifest.permissions.nativeSdks)
-        assertEquals(mapOf("login" to setOf("appQrLogin", "sessionState", "logout"),
-            "discovery" to setOf("searchSuggestions")), manifest.features)
-        assertEquals(mapOf("login" to setOf("sessionState"), "discovery" to setOf("searchSuggestions")),
-            manifest.concurrentReadFeatures)
-        assertEquals(setOf("account/login"), manifest.featureRoutes)
-        assertEquals(setOf("sdk.call"), manifest.permissions.effects)
+        val reads = buildMap {
+            put("login", setOf("sessionState"))
+            put("discovery", buildSet {
+                add("searchSuggestions")
+                if (personalizedHome) addAll(setOf("dailySongs", "personalRadio"))
+                if (extended) addAll(setOf("searchDiscovery", "searchCategories", "searchHot", "topLists", "playlistCategories", "stationTracks"))
+            })
+            if (personalizedHome) put("stats", if (extended) setOf("recentSongs", "listeningStatsReport", "userPlayRecords", "userPlayRecordPeriods", "userPlayRecordPage") else setOf("recentSongs"))
+            if (extended) {
+                put("account", setOf("accountProfile", "accountDetail", "accountPlaylists", "accountConnections"))
+                put("social", setOf("shareLink", "comments", "floorComments", "songWiki"))
+                put("messages", setOf("privateConversations", "privateMessages", "messageContacts"))
+                put("cloud", setOf("cloudSongs"))
+                put("podcasts", setOf("search", "podcastDetail", "podcastPrograms", "podcastProgram"))
+                put("playback", setOf("alternateVersion"))
+            }
+        }
+        val features = reads.toMutableMap()
+        features["login"] = reads.getValue("login") + setOf("appQrLogin", "logout") +
+            (if (extended) setOf("importCookie", "exportSession", "webLogin", "wechatWebLogin") else emptySet())
+        if (personalizedHome) features["history"] = setOf("recordPlaybackDuration")
+        if (extended) {
+            features["account"] = reads.getValue("account") + "setArtistFollowed"
+            features["social"] = reads.getValue("social") + setOf("sendComment", "likeComment")
+            features["messages"] = reads.getValue("messages") + "sendPrivateText"
+        }
+        assertEquals(features, manifest.features)
+        assertEquals(reads, manifest.concurrentReadFeatures)
+        assertEquals(if (extended) setOf("catalog.tracks", "links.resolve") else emptySet<String>(), manifest.concurrentReadOperations)
+        assertEquals(if (extended) 100 else 30, manifest.catalogBatchSize)
+        val routes = buildSet {
+            add("account/login")
+            if (personalizedHome) addAll(setOf("everyday", "history"))
+            if (extended) addAll(setOf("account/home", "account/connections", "account/listening_stats", "account/listening_rank", "comment",
+                "private_messages", "private_message", "message_contacts", "cloud_music", "podcast", "song_wiki"))
+        }
+        assertEquals(routes, manifest.featureRoutes)
+        assertEquals(if (extended) setOf("sdk.call", "web.auth") else setOf("sdk.call"), manifest.permissions.effects)
         assertEquals(setOf("cookie", "manualCookieTag", "appSession"), manifest.sessionKeys)
         assertEquals(mapOf("cookie" to setOf(
             "uin", "p_uin", "wxuin", "wxopenid", "qqmusic_uin", "qqmusic_key", "qm_keyst",
             "p_skey", "skey", "p_lskey", "lskey", "login_type", "qqmusic_guid",
         )), manifest.sessionCookieNames)
-        assertTrue(manifest.linkHosts.isEmpty())
+        assertEquals(if (extended) setOf("y.qq.com", "i.y.qq.com", "i2.y.qq.com", "c.y.qq.com", "c6.y.qq.com") else emptySet<String>(), manifest.linkHosts)
         assertEquals(setOf("track", "playlist", "album", "artist"), manifest.searchTypes)
         assertEquals(setOf("playlist", "album", "artist"), manifest.collectionTypes)
         assertEquals(listOf(
@@ -643,7 +696,7 @@ class QQMusicSourceInstrumentedTest {
         ;(function () {
             const original = globalThis.sourcePlugin;
             const captured = ${Gson().toJson(fixtures)};
-            const operations = ['catalog.search', 'catalog.track', 'lyrics.get', 'playback.resolve',
+            const operations = ['catalog.search', 'catalog.track', 'catalog.tracks', 'links.resolve', 'lyrics.get', 'playback.resolve',
                 'feed.home', 'feed.discover', 'playlist.get', 'playlist.tracks', 'album.get', 'album.tracks',
                 'artist.get', 'artist.tracks', 'artist.albums', 'account.get',
                 'library.likedTracks', 'library.createdPlaylists', 'library.savedPlaylists',
@@ -659,7 +712,9 @@ class QQMusicSourceInstrumentedTest {
                         const stage = state.stage;
                         stages.push(stage);
                         let response;
-                        if (stage === 'feed') {
+                        if (stage === 'batch-tracks') {
+                            response = {code: 0, tracks: {code: 0, data: {tracks: [captured.detail.detail.data.track_info]}}};
+                        } else if (stage === 'feed') {
                             response = {code: 0};
                             const categoryId = String(state.categoryId || '');
                             const keys = /^\d+$/.test(categoryId) ? ['categories', 'category'] :

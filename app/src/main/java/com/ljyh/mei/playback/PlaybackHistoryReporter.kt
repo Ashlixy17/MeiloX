@@ -4,26 +4,26 @@ import android.util.Log
 import com.google.gson.JsonObject
 import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.core.BoundSourceFeatures
-import com.ljyh.mei.source.core.SourceFeatureClient
 import com.ljyh.mei.utils.log.logPlaybackHistory
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 /** Serializes provider-owned platform reports independently of local playback history. */
-internal class PlaybackHistoryReporter(private val features: SourceFeatureClient) {
+internal class PlaybackHistoryReporter(private val bind: suspend (String, String) -> BoundSourceFeatures) {
     private class ActivePlayback(
         val mediaId: String,
-        val ref: TrackRef,
         val startedAtMs: Long,
         val parameters: JsonObject,
-    ) {
-        var owner: BoundSourceFeatures? = null
-    }
+        val owner: Deferred<BoundSourceFeatures>,
+    )
 
     private val reporterJob = SupervisorJob()
     private val scope = CoroutineScope(reporterJob + Dispatchers.IO)
@@ -35,7 +35,7 @@ internal class PlaybackHistoryReporter(private val features: SourceFeatureClient
     fun recordStart(mediaId: String, ref: TrackRef, startedAtMs: Long, title: String,
         artist: String, durationMs: Long?) {
         synchronized(lock) {
-            if (closed || activePlayback?.mediaId == mediaId) return
+            if (closed || activePlayback?.let { it.mediaId == mediaId && it.startedAtMs == startedAtMs } == true) return
             val parameters = JsonObject().apply {
                 addProperty("songId", ref.trackId)
                 addProperty("sourceId", ref.trackId)
@@ -45,12 +45,15 @@ internal class PlaybackHistoryReporter(private val features: SourceFeatureClient
                 addProperty("artist", artist)
                 durationMs?.takeIf { it > 0 }?.let { addProperty("durationMs", it) }
             }
-            val playback = ActivePlayback(mediaId, ref, startedAtMs, parameters)
+            // Capture the playing account before waiting behind a previous track's report.
+            val binding = scope.async(start = CoroutineStart.UNDISPATCHED) {
+                bind(ref.providerId, "playback:${UUID.randomUUID()}")
+            }
+            val playback = ActivePlayback(mediaId, startedAtMs, parameters, binding)
             activePlayback = playback
             enqueueLocked("start") {
-                val owner = features.bind(ref.providerId, "playback:${UUID.randomUUID()}")
+                val owner = binding.await()
                 if (!owner.supports("history", "recordPlaybackStart")) return@enqueueLocked
-                playback.owner = owner
                 owner.invoke("history", "recordPlaybackStart", parameters)
             }
         }
@@ -64,7 +67,7 @@ internal class PlaybackHistoryReporter(private val features: SourceFeatureClient
             } ?: return
             activePlayback = null
             enqueueLocked("duration") {
-                val owner = playback.owner ?: return@enqueueLocked
+                val owner = playback.owner.await()
                 if (!owner.supports("history", "recordPlaybackDuration")) return@enqueueLocked
                 val parameters = playback.parameters.deepCopy().apply {
                     addProperty("timeSeconds", completed.playedDurationMs.coerceAtLeast(0L) / 1_000L)

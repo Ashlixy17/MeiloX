@@ -25,6 +25,7 @@ data class SourcePlaylist(
     val editableActions: Set<PlaylistEditAction> = emptySet(),
     val playCount: Long? = null,
     val subtitle: String? = null,
+    val supportsComments: Boolean = false,
 )
 
 data class SourceAlbumInfo(
@@ -35,6 +36,7 @@ data class SourceAlbumInfo(
     val trackCount: Int = 0,
     val description: String? = null,
     val publishedAtMs: Long? = null,
+    val supportsComments: Boolean = false,
 )
 
 data class SourceArtistInfo(

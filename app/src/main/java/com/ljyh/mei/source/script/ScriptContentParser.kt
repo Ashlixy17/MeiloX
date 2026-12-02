@@ -57,6 +57,7 @@ internal class ScriptContentParser(
             }
         }, count(value, "trackCount"), optionalText(value, "description", 10_000),
         value.get("publishedAtMs")?.takeUnless { it.isJsonNull }?.asLong?.also { if (it < 0) invalid() },
+        supportsComments = optionalBoolean(value, "supportsComments") ?: false,
     )
 
     suspend fun artist(value: JsonObject): SourceArtistInfo = SourceArtistInfo(
@@ -84,7 +85,8 @@ internal class ScriptContentParser(
         if (!playlistActions.containsAll(actions)) invalid()
         return SourcePlaylist(PlaylistRef(providerId, text(value, "playlistId", 2048)), text(value, "title", 1000), artwork(value),
             optionalText(value, "creatorName", 1000).orEmpty(), count(value, "trackCount"), optionalText(value, "description", 10_000), actions,
-            optionalLong(value, "playCount"), optionalText(value, "subtitle", 1000))
+            optionalLong(value, "playCount"), optionalText(value, "subtitle", 1000),
+            supportsComments = optionalBoolean(value, "supportsComments") ?: false)
     }
 
     suspend fun item(value: JsonObject, expected: ContentType? = null): SourceItem {

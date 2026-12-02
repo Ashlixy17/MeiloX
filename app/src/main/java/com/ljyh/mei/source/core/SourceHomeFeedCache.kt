@@ -256,9 +256,10 @@ class SourceHomeFeedCache internal constructor(
                     "explicit" to it.explicit, "hasAlternateVersion" to it.hasAlternateVersion.takeIf { available -> available }) }
                 is SourceItem.PlaylistItem -> value.playlist.let { obj("playlistId" to it.ref.playlistId, "title" to it.title,
                     "artworkUrl" to it.artworkUrl, "creatorName" to it.creatorName, "trackCount" to it.trackCount, "description" to it.description, "playCount" to it.playCount, "subtitle" to it.subtitle,
-                    "editableActions" to strings(it.editableActions.map { action -> action.wireName })) }
+                    "editableActions" to strings(it.editableActions.map { action -> action.wireName }), "supportsComments" to it.supportsComments.takeIf { enabled -> enabled }) }
                 is SourceItem.AlbumItem -> value.album.let { obj("albumId" to it.ref.albumId, "title" to it.title, "artworkUrl" to it.artworkUrl,
-                    "artists" to artists(it.artists), "trackCount" to it.trackCount, "description" to it.description, "publishedAtMs" to it.publishedAtMs) }
+                    "artists" to artists(it.artists), "trackCount" to it.trackCount, "description" to it.description, "publishedAtMs" to it.publishedAtMs,
+                    "supportsComments" to it.supportsComments.takeIf { enabled -> enabled }) }
                 is SourceItem.ArtistItem -> value.artist.let { obj("artistId" to it.ref.artistId, "name" to it.name, "artworkUrl" to it.artworkUrl,
                     "description" to it.description, "alternateNames" to strings(it.alternateNames), "trackCount" to it.trackCount,
                     "albumCount" to it.albumCount, "musicVideoCount" to it.musicVideoCount, "identities" to strings(it.identities),

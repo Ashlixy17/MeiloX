@@ -114,6 +114,7 @@ import com.ljyh.mei.ui.screen.main.library.LibraryCollectionState
 import com.ljyh.mei.ui.screen.main.library.LibraryPlaylistFilter
 import com.ljyh.mei.ui.screen.cloud.CloudMusicViewModel
 import com.ljyh.mei.ui.screen.cloud.CloudMusicUiState
+import com.ljyh.mei.ui.screen.cloud.cloudPlaybackQueue
 import com.ljyh.mei.ui.screen.cloud.CloudMusicPaginationFooter
 import com.ljyh.mei.ui.screen.history.HistoryViewModel
 import com.ljyh.mei.ui.screen.history.HistoryUiState
@@ -842,7 +843,7 @@ internal fun LazyListScope.libraryCloudItems(
         songs.isEmpty() && !hasMore && !state.isLoadingMore && state.loadMoreError == null -> item(key = "library-cloud-empty") {
             EmptyState(
                 if (query.isNotEmpty()) stringResource(R.string.no_search_results)
-                else state.error ?: stringResource(R.string.library_empty_songs),
+                else state.error ?: stringResource(if (state.isNetease) R.string.library_empty_songs else R.string.cloud_music_empty),
                 SfSymbol.Cloud,
             )
         }
@@ -855,6 +856,7 @@ internal fun LazyListScope.libraryCloudItems(
                 title = song.name,
                 artist = song.artist,
                 subtitle = listOf(song.artist, song.album).filter(String::isNotBlank).joinToString(" · "),
+                detail = if (song.trackId == null) stringResource(R.string.playlist_order_unavailable) else null,
                 showTopSeparator = index > 0,
                 leading = {
                     AsyncImage(
@@ -864,13 +866,9 @@ internal fun LazyListScope.libraryCloudItems(
                         contentScale = ContentScale.Crop,
                     )
                 },
-                onClick = {
-                    val queue = songs.map { item ->
-                        val mediaItem = item.track.toMediaMetadata().toMediaItem()
-                        mediaItem.mediaId to mediaItem
-                    }
-                    playerConnection?.playQueue(ListQueue("library-cloud", "Cloud", queue, index))
-                },
+                onClick = if (song.trackId == null) null else ({
+                    cloudPlaybackQueue("library-cloud", "Cloud", songs, song.id)?.let { playerConnection?.playQueue(it) }
+                }),
             )
         }
     }
@@ -907,7 +905,7 @@ internal fun LazyListScope.libraryHistoryItems(
                 },
                 symbol = SfSymbol.Clock,
                 description = if (query.isEmpty() && state.error == null) {
-                    stringResource(R.string.no_listening_history_description)
+                    stringResource(state.emptyDescriptionRes)
                 } else {
                     null
                 },

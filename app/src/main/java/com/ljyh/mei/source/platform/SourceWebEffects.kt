@@ -219,8 +219,8 @@ class SourceWebRequest internal constructor(
     owner: SourceWebOwner,
     internal val profileName: String,
 ) {
-    internal val browserProfileName = if (recipe.auth && BundledSourceProvisioner.isNeteaseWebLogin(
-            scope.providerId, scope.instanceId, scope.feature, scope.action)) {
+    internal val browserProfileName = if (recipe.auth && (recipe.freshProfile || BundledSourceProvisioner.isNeteaseWebLogin(
+            scope.providerId, scope.instanceId, scope.feature, scope.action))) {
         "meilox-source-login-${UUID.randomUUID()}"
     } else profileName
     // The login attempt starts with neither the previous account's cookies nor its bridge identity.
@@ -269,6 +269,7 @@ internal class SourceWebRecipe(
     val clientAppVersion: String?,
     val auth: Boolean,
     private val allowEmptyCookies: Boolean,
+    val freshProfile: Boolean,
     val domains: Set<String>,
     val pageDomains: Set<String>,
     val cookieHosts: Set<String>,
@@ -328,6 +329,10 @@ internal class SourceWebRecipe(
                 if (!it.isJsonPrimitive || !it.asJsonPrimitive.isBoolean) denied()
                 it.asBoolean
             } == true
+            val freshProfile = params.get("freshProfile")?.let {
+                if (effect.type != "web.auth" || !it.isJsonPrimitive || !it.asJsonPrimitive.isBoolean) denied()
+                it.asBoolean
+            } == true
             val aliases = params.get("bridgeAliases")?.let { element ->
                 if (!element.isJsonObject || element.asJsonObject.size() > 64) denied()
                 element.asJsonObject.entrySet().associate { (name, value) ->
@@ -346,7 +351,7 @@ internal class SourceWebRecipe(
                 if (!Regex("[A-Za-z0-9][A-Za-z0-9.+_-]*").matches(version)) denied()
             }
             return SourceWebRecipe(params.string("url"), params.optionalString("title", 200).orEmpty(),
-                userAgentSuffix, clientAppVersion, effect.type == "web.auth", allowEmptyCookies,
+                userAgentSuffix, clientAppVersion, effect.type == "web.auth", allowEmptyCookies, freshProfile,
                 approved, requested, cookieHosts, names, aliases, mappings).also { it.checkedPageUrl(it.url) }
         }
     }

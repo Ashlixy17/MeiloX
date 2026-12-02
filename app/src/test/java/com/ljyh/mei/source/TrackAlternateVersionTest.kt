@@ -49,7 +49,7 @@ class TrackAlternateVersionTest {
         assertTrue(wiki.similarSongs.single().track.hasAlternateVersion)
 
         val cloud = parser.cloud(json("""{"id":"42","name":"Uploaded","artist":"Artist","album":"Album","durationMs":180000,"fileSize":1024,"bitrate":320,"addTime":1700000000000,"hasAlternateVersion":true}"""))
-        assertFalse(cloud.track.hasAlternateVersion)
+        assertFalse(requireNotNull(cloud.track).hasAlternateVersion)
     }
 
     @Test fun boundSourceFeaturesAlternateVersionValidatesResponses() = runTest {

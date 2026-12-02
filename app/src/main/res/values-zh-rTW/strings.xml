@@ -160,6 +160,7 @@
     <string name="podcast_subscriptions_sign_in">登入後查看訂閱</string>
     <string name="podcast_subscriptions_sign_in_description">Podcast 訂閱將與網易雲音樂帳號同步。</string>
     <string name="cloud_music">雲端音樂</string>
+    <string name="cloud_music_empty">雲端音樂庫裡還沒有歌曲</string>
     <string name="cloud_music_quota">已使用 %1$s，共 %2$s</string>
     <string name="load_failed">內容載入失敗</string>
     <string name="retry">重試</string>
@@ -510,6 +511,7 @@
     <string name="search_type_podcast">播客</string>
     <string name="search_type_history">歷史</string>
     <string name="search_discovery">搜尋發現</string>
+    <string name="search_hot_queries">熱門搜尋</string>
     <string name="search_popular_recommendations">熱門推薦</string>
     <string name="search_browse_categories">瀏覽類別</string>
     <string name="search_category_rankings">排行榜</string>
@@ -772,6 +774,7 @@
     <string name="clear_history">清除歷史</string>
     <string name="no_listening_history">暫無播放記錄</string>
     <string name="no_listening_history_description">網易雲音樂中的最近播放會顯示在這裡。</string>
+    <string name="no_listening_history_description_generic">這裡會顯示目前音樂帳號最近播放的歌曲。</string>
     <string name="download_management">下載管理</string>
     <string name="clear_downloads">清除下載</string>
     <string name="download_filter_all">全部</string>
@@ -832,6 +835,7 @@
     <string name="player_automix_active">自動混音中</string>
     <string name="player_automix_transitioning_to">正在切換到%1$s</string>
     <string name="track_quality_unavailable">暫無可用音質資訊</string>
+    <string name="track_find_alternate_version">尋找可播放的其他版本</string>
     <string name="track_alternate_version_badge">其他版本可播</string>
     <string name="track_alternate_version_empty">目前沒有可播放的版本</string>
     <string name="track_quality_local_file">本機檔案</string>
@@ -901,6 +905,7 @@
     <string name="listening_stats_empty_message">讓喜歡的音樂，留下新的足跡。</string>
     <string name="listening_stats_year_empty">年度足跡尚未產生</string>
     <string name="listening_stats_year_empty_message">網易雲產生年度報告後，你可以在這裡查看。</string>
+    <string name="listening_stats_year_empty_message_generic">音樂服務發布年度報告後，你可以在這裡查看。</string>
     <string name="listening_stats_hours_minutes">%1$s小時%2$s分鐘</string>
     <string name="listening_stats_minutes">%1$s分鐘</string>
     <string name="listening_stats_less_minute">不足1分鐘</string>
@@ -909,7 +914,9 @@
     <string name="listening_stats_next_day">後一天</string>
     <string name="listening_stats_info_title">關於聽歌足跡</string>
     <string name="listening_stats_info_message">收聽時長同步自你的網易雲音樂帳號。週、月報告可能稍有延遲；年度足跡將在網易雲產生報告後顯示。</string>
+    <string name="listening_stats_info_message_generic">收聽時長由目前的音樂帳號同步，報告可能稍有延遲。</string>
     <string name="listening_stats_source">同步自網易雲音樂</string>
+    <string name="listening_stats_source_generic">同步自目前的音樂帳號</string>
     <string name="listening_stats_year_songs">播放過 %1$s 首歌曲</string>
     <string name="listening_stats_refreshing">正在更新…</string>
     <string name="listening_stats_load_failed">暫不可用</string>
@@ -1042,6 +1049,7 @@
     <string name="listening_cumulative_songs">累計聽歌</string>
     <string name="listening_song_count">%1$s 首</string>
     <string name="listening_account_total_context">此網易雲帳號的全部聽歌記錄</string>
+    <string name="listening_rank_period_empty">這一期沒有上榜歌曲</string>
     <string name="listening_rank_week_context">最近一週內，你對每首歌的播放次數</string>
     <string name="listening_rank_all_time_context">你對每首歌的累計播放次數</string>
     <string name="listening_rank_play_count">%1$s 次</string>

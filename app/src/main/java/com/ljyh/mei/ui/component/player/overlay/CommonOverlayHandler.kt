@@ -80,12 +80,14 @@ fun CommonOverlayHandler(
     val privateFmError by stateContainer.playerConnection.service.queueManager.privateFmError.collectAsStateWithLifecycle()
     val isPrivateFm = stateContainer.isFMMode.value &&
         stateContainer.playerConnection.service.queueManager.similarFmSourceIds == null
+    val supportsFmModes by stateContainer.playerConnection.service.queueManager.privateFmModesAvailable.collectAsStateWithLifecycle()
+    val canChooseFmMode = isPrivateFm && supportsFmModes
 
     LaunchedEffect(privateFmError, isPrivateFm) {
         if (isPrivateFm) privateFmError?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
     }
-    LaunchedEffect(isPrivateFm, overlayHandler.currentOverlayValue) {
-        if (!isPrivateFm && overlayHandler.currentOverlayValue == OverlayState.PrivateFmScenes) {
+    LaunchedEffect(canChooseFmMode, overlayHandler.currentOverlayValue) {
+        if (!canChooseFmMode && overlayHandler.currentOverlayValue == OverlayState.PrivateFmScenes) {
             overlayHandler.dismiss()
         }
     }
@@ -202,7 +204,7 @@ fun CommonOverlayHandler(
             val actionMetadata = currentMetadata
             MoreActionsSheet(
                 metadata = actionMetadata,
-                onChoosePrivateFmScene = if (isPrivateFm) overlayHandler::showPrivateFmScenes else null,
+                onChoosePrivateFmScene = if (canChooseFmMode) overlayHandler::showPrivateFmScenes else null,
                 onDismissRequest = {
                     overlayHandler.dismiss()
                 },
@@ -239,7 +241,7 @@ fun CommonOverlayHandler(
         }
 
         OverlayState.PrivateFmScenes -> {
-            if (isPrivateFm) PrivateFmSceneSheet(
+            if (canChooseFmMode) PrivateFmSceneSheet(
                 connection = stateContainer.playerConnection,
                 onDismissRequest = overlayHandler::dismiss,
             )

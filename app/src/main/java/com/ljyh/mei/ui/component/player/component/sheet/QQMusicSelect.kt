@@ -327,7 +327,7 @@ private fun LyricCandidateItem(
     val versionName = candidate.variant?.let { variant ->
         stringResource(when (variant) {
             LyricVariant.AppleMusic -> R.string.lyric_version_ttml
-            LyricVariant.NeteaseYrc, LyricVariant.QqQrc -> R.string.lyric_version_word
+            LyricVariant.NeteaseYrc, LyricVariant.QqQrc, LyricVariant.ProviderQrc -> R.string.lyric_version_word
             LyricVariant.NeteaseLrc, LyricVariant.QqLrc, LyricVariant.ProviderLrc -> R.string.lyric_version_line
         })
     }

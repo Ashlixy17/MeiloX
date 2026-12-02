@@ -52,7 +52,12 @@ data class AudioResource(
 ) {
     override fun toString(): String = "AudioResource(quality=$quality, cachePolicy=$cachePolicy)"
 }
-data class SourceLyrics(val text: String, val translation: String? = null)
+data class SourceLyrics(
+    val text: String,
+    val translation: String? = null,
+    val wordTimed: String? = null,
+    val romanization: String? = null,
+)
 
 interface MusicProvider {
     val id: String

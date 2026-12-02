@@ -6,6 +6,22 @@ import com.google.gson.JsonObject
 import com.google.gson.reflect.TypeToken
 import com.ljyh.mei.data.model.melox.*
 import com.ljyh.mei.source.api.*
+import java.time.DateTimeException
+import java.time.LocalDate
+
+internal fun isPlayRecordDate(period: String, date: String): Boolean {
+    val length = when (period) {
+        "week" -> 8
+        "month" -> 6
+        else -> return false
+    }
+    if (date.length != length || date.first() == '0' || date.any { it !in '0'..'9' }) return false
+    return try {
+        val day = if (period == "week") date.substring(6).toInt() else 1
+        LocalDate.of(date.substring(0, 4).toInt(), date.substring(4, 6).toInt(), day)
+        true
+    } catch (_: DateTimeException) { false }
+}
 
 internal fun JsonObject.accountMembership(): SourceMembership? {
     val badge = get("membership")?.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return null
@@ -42,7 +58,8 @@ internal class SourceOnlineParser(val providerId: String, private val instanceId
         OnlineAccountDetail(profile(it.get("profile") ?: invalidFeature()), it.optionalInt("level"), it.optionalInt("listenSongs"), it.optionalInt("createDays"))
     }
     fun playlist(value: JsonElement): OnlineAccountPlaylist = value.featureObject().let {
-        OnlineAccountPlaylist(it.text("id"), it.text("name"), it.optional("coverUrl"), it.int("trackCount"), it.optional("creatorId"), it.optional("creatorName"), providerId)
+        OnlineAccountPlaylist(it.text("id"), it.text("name"), it.optional("coverUrl"), it.int("trackCount"),
+            it.optional("creatorId"), it.optional("creatorName"), providerId, isLikedPlaylist = it.featureBoolean("isLikedPlaylist"))
     }
     fun song(value: JsonElement): OnlineAccountSong = value.featureObject().let { p ->
         val names = p.featureList("artists", 50).map { string(it) }
@@ -55,9 +72,26 @@ internal class SourceOnlineParser(val providerId: String, private val instanceId
             p.featureLong("durationMs"), p.optional("coverUrl").orEmpty(),
             hasAlternateVersion = p.featureBoolean("hasAlternateVersion")), p.optionalLong("playedAt"))
     }
+    private fun playRecords(value: JsonElement): List<OnlineUserPlayRecord> = value.featureList().map { entry ->
+        val row = entry.featureObject()
+        OnlineUserPlayRecord(song(row.get("song") ?: invalidFeature()), row.optionalInt("playCount"), row.optionalInt("score"))
+    }
+
+    fun undatedPlayRecordPage(value: JsonElement) = OnlineUserPlayRecordPage(playRecords(value))
+
+    fun playRecordPage(value: JsonElement, period: String, requestedDate: String?): OnlineUserPlayRecordPage {
+        val page = value.featureObject()
+        val date = page.text("date")
+        val dates = page.featureList("availableDates").map { string(it) }
+        if (date != (requestedDate ?: dates.firstOrNull()) || date !in dates) invalidFeature()
+        if (dates.any { !isPlayRecordDate(period, it) } || dates.zipWithNext().any { (newer, older) -> newer <= older }) invalidFeature()
+        return OnlineUserPlayRecordPage(playRecords(page.get("records") ?: invalidFeature()), date, dates)
+    }
+
     fun cloud(value: JsonElement): OnlineCloudSong = value.featureObject().let { p -> OnlineCloudSong(
         p.text("id"), p.text("name"), p.optional("artist").orEmpty(), p.optional("album").orEmpty(), p.optional("coverUrl"),
         p.featureLong("durationMs"), p.featureLong("fileSize"), p.int("bitrate"), p.featureLong("addTime"), providerId,
+        trackId = if (p.has("trackId")) p.featureText("trackId", optional = true)?.takeIf(String::isNotBlank) else p.text("id"),
     ) }
     fun cloudPage(value: JsonElement, offset: Int): OnlineCloudPage = value.featureObject().let { page ->
         OnlineCloudPage(page.featureList("songs", 200).map(::cloud), page.int("count"), page.featureLong("usedSize"),
@@ -68,7 +102,7 @@ internal class SourceOnlineParser(val providerId: String, private val instanceId
     fun podcast(value: JsonElement): OnlinePodcast = value.featureObject().let { p -> OnlinePodcast(
         p.text("id"), p.text("name"), p.optional("picUrl"), p.optional("description"), p.optional("recommendation"),
         p.optional("categoryId"), p.optional("category"), p.optional("secondCategory"), p.int("programCount"),
-        p.featureLong("subscriberCount"), p.featureLong("playCount"), host(p.get("host")), p.featureBoolean("isSubscribed"), p.optionalInt("feeType"), providerId,
+        p.featureLong("subscriberCount"), p.optionalLong("playCount"), host(p.get("host")), p.featureBoolean("isSubscribed"), p.optionalInt("feeType"), providerId,
         isPrivate = p.featureBoolean("isPrivate"),
     ) }
     fun program(value: JsonElement): OnlinePodcastProgram = value.featureObject().let { p -> OnlinePodcastProgram(

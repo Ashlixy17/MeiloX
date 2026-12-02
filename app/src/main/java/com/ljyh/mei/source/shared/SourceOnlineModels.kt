@@ -45,6 +45,7 @@ data class OnlineAccountConnectionPage(val users: List<OnlineAccountProfile>, va
 data class OnlineAccountPlaylist(
     val id: String, val name: String, val coverUrl: String?, val trackCount: Int,
     val creatorId: String?, val creatorName: String?, val providerId: String = ProviderIds.NETEASE,
+    val isLikedPlaylist: Boolean = false,
 ) { val ref: PlaylistRef get() = PlaylistRef(providerId, id) }
 data class OnlineAccountSong(val track: Track, val playedAt: Long? = null) {
     val id: String get() = track.ref.trackId
@@ -55,13 +56,19 @@ data class OnlineAccountSong(val track: Track, val playedAt: Long? = null) {
     val durationMs: Long get() = track.durationMs
 }
 data class OnlineUserPlayRecord(val song: OnlineAccountSong, val playCount: Int?, val score: Int?)
+data class OnlineUserPlayRecordPage(
+    val records: List<OnlineUserPlayRecord>,
+    val date: String? = null,
+    val availableDates: List<String> = emptyList(),
+)
 
 data class OnlineCloudSong(
     val id: String, val name: String, val artist: String, val album: String, val coverUrl: String?,
     val durationMs: Long, val fileSize: Long, val bitrate: Int, val addTime: Long,
     val providerId: String = ProviderIds.NETEASE,
+    val trackId: String? = id,
 ) {
-    val track: Track get() = Track(TrackRef(providerId, id), name, listOf(SourceArtist(artist)), SourceAlbum(album), durationMs, coverUrl.orEmpty())
+    val track: Track? get() = trackId?.let { Track(TrackRef(providerId, it), name, listOf(SourceArtist(artist)), SourceAlbum(album), durationMs, coverUrl.orEmpty()) }
 }
 data class OnlineCloudPage(
     val songs: List<OnlineCloudSong>, val count: Int, val usedSize: Long, val maxSize: Long,
@@ -74,7 +81,7 @@ internal const val VOICE_COLLECTION_KIND = "voiceCollection"
 data class OnlinePodcast(
     val id: String, val name: String, val picUrl: String?, val description: String?, val recommendation: String?,
     val categoryId: String?, val category: String?, val secondCategory: String?, val programCount: Int,
-    val subscriberCount: Long, val playCount: Long, val host: OnlinePodcastHost?, val isSubscribed: Boolean,
+    val subscriberCount: Long, val playCount: Long?, val host: OnlinePodcastHost?, val isSubscribed: Boolean,
     val feeType: Int?, val providerId: String = ProviderIds.NETEASE,
     val isPrivate: Boolean = false,
     val isVoiceCollection: Boolean = false,

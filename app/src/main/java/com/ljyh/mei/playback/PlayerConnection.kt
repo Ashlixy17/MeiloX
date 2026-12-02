@@ -193,6 +193,7 @@ class PlayerConnection(
     fun setPrivateFmScene(scene: PrivateFmScene) = selectPrivateFmMode(PrivateFmMode.SCENE, scene)
 
     private fun selectPrivateFmMode(mode: PrivateFmMode, scene: PrivateFmScene?) {
+        if (!service.queueManager.privateFmModesAvailable.value) return
         service.queueManager.setPrivateFmMode(mode, scene)
         scope.launch { context.dataStore.edit {
             it[PrivateFmModeKey] = mode.storageKey

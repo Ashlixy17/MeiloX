@@ -47,6 +47,8 @@ import com.ljyh.mei.ui.screen.setting.EqualizerSettings
 import com.ljyh.mei.ui.screen.setting.LyricsSettings
 import com.ljyh.mei.ui.screen.setting.SettingScreen
 import com.ljyh.mei.ui.screen.log.LogScreen
+import com.ljyh.mei.ui.screen.comment.CommentTarget
+import com.ljyh.mei.ui.screen.comment.commentRouteType
 import com.ljyh.mei.ui.screen.comment.CommentScreen
 import com.ljyh.mei.ui.screen.cloud.CloudMusicScreen
 import com.ljyh.mei.ui.screen.podcast.PodcastDetailScreen
@@ -444,14 +446,13 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     composable(
-        route = "${Screen.Comment.route}/{songId}?providerId={providerId}",
+        route = "${Screen.Comment.route}/{songId}?providerId={providerId}&contentType={contentType}",
         arguments = listOf(navArgument("providerId") { type = NavType.StringType; nullable = true; defaultValue = null },
-            navArgument("songId") { type = NavType.StringType }
+            navArgument("songId") { type = NavType.StringType },
+            navArgument("contentType") { type = NavType.StringType; defaultValue = "track" }
         )
     ) {
-        CommentScreen(
-            songId = it.arguments!!.getString("songId")!!
-        )
+        CommentPage(it.arguments?.getString("songId"), it.arguments?.getString("contentType"))
     }
 
     composable(
@@ -648,8 +649,8 @@ fun navigationEntry(
                 .let { SourceContentScreen(ArtistRef(ProviderIds.NETEASE, it)) }
         }
         path.startsWith("${Screen.Comment.route}/") -> {
-            path.substringAfter("${Screen.Comment.route}/")
-                .let { CommentScreen(songId = it) }
+            val id = android.net.Uri.decode(path.substringAfter("${Screen.Comment.route}/"))
+            CommentPage(id, android.net.Uri.parse("meilox://feature/$route").getQueryParameter("contentType"))
         }
         path.startsWith("${Screen.SongWiki.route}/") -> {
             path.substringAfter("${Screen.SongWiki.route}/").let(android.net.Uri::decode)
@@ -672,6 +673,13 @@ internal fun sourceContentRef(providerId: String, kind: String, id: String): Con
 private fun sourceFeatureRouteProvider(route: String): String? = runCatching {
     android.net.Uri.parse("meilox://feature/$route").getQueryParameter("providerId")?.takeIf(String::isNotBlank)
 }.getOrNull()
+
+@Composable
+private fun CommentPage(id: String?, contentType: String?) {
+    val type = commentRouteType(contentType)
+    if (id.isNullOrBlank() || type == null) MissingSourceContentPage()
+    else CommentScreen(CommentTarget(id, type))
+}
 
 @Composable
 private fun MissingSourceContentPage() {

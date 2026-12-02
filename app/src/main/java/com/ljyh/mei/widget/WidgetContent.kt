@@ -23,24 +23,27 @@ internal data class WidgetPlayback(
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val shuffle: Boolean = false,
     val radioMode: PrivateFmMode? = null,
+    val supportsRadioModes: Boolean = true,
 ) {
     fun persist(prefs: SharedPreferences) {
         if (track == null) {
-            if (prefs.contains("track_id")) prefs.edit().remove("track_id").remove("title")
+            if (prefs.contains("track_id") || prefs.getBoolean("supports_radio_modes", true) != supportsRadioModes)
+                prefs.edit().remove("track_id").remove("title")
                 .remove("artist").remove("artwork").remove("next").remove("previous")
-                .remove("repeat").remove("shuffle").remove("radio").apply()
+                .remove("repeat").remove("shuffle").remove("radio").putBoolean("supports_radio_modes", supportsRadioModes).apply()
         } else if (read(prefs).copy(playing = playing) != this) {
             prefs.edit().putString("track_id", track.id).putString("title", track.title)
                 .putString("artist", track.artist).putString("artwork", track.artwork)
                 .putBoolean("previous", previous).putBoolean("next", next)
                 .putInt("repeat", repeatMode).putBoolean("shuffle", shuffle)
-                .putString("radio", radioMode?.name).apply()
+                .putString("radio", radioMode?.name).putBoolean("supports_radio_modes", supportsRadioModes).apply()
         }
     }
 
     companion object {
         fun read(prefs: SharedPreferences): WidgetPlayback {
-            val id = prefs.getString("track_id", null) ?: return WidgetPlayback(null)
+            val supportsModes = prefs.getBoolean("supports_radio_modes", true)
+            val id = prefs.getString("track_id", null) ?: return WidgetPlayback(null, supportsRadioModes = supportsModes)
             return WidgetPlayback(
                 track = WidgetTrack(id, prefs.getString("title", "").orEmpty(), prefs.getString("artist", "").orEmpty(), prefs.getString("artwork", "").orEmpty()),
                 previous = prefs.getBoolean("previous", false),
@@ -48,6 +51,7 @@ internal data class WidgetPlayback(
                 repeatMode = prefs.getInt("repeat", Player.REPEAT_MODE_OFF),
                 shuffle = prefs.getBoolean("shuffle", false),
                 radioMode = PrivateFmMode.entries.firstOrNull { it.name == prefs.getString("radio", null) },
+                supportsRadioModes = supportsModes,
             )
         }
     }

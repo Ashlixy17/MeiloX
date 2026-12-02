@@ -36,6 +36,7 @@ import com.ljyh.mei.source.api.*
 import com.ljyh.mei.source.core.AppleArtistLogoResolver
 import com.ljyh.mei.source.core.PlaybackResolutionException
 import com.ljyh.mei.source.core.SourceFeatureClient
+import com.ljyh.mei.source.core.SourcePreferences
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.source.core.SourceRouter
 import androidx.media3.datasource.DataSource
@@ -199,6 +200,8 @@ class MusicService : MediaLibraryService(),
 
     @Inject
     lateinit var sourceFeatures: SourceFeatureClient
+    @Inject
+    lateinit var sourcePreferences: SourcePreferences
 
     lateinit var sleepTimer: SleepTimer
     lateinit var sleepTimerNotification: SleepTimerNotification
@@ -301,7 +304,7 @@ class MusicService : MediaLibraryService(),
                 }
             }
         }
-        playbackHistoryReporter = PlaybackHistoryReporter(sourceFeatures)
+        playbackHistoryReporter = PlaybackHistoryReporter { provider, scopeId -> sourceFeatures.bind(provider, scopeId) }
         equalizerConfigurationState = EqualizerConfigurationState(this, scope)
         usbAudioOutput = UsbAudioOutput(this) {
             scope.launch {
@@ -521,6 +524,11 @@ class MusicService : MediaLibraryService(),
         scope.launch {
             sourceRouter.contentRevision.collect { refreshNotificationLike(force = true) }
         }
+        scope.launch {
+            combine(sourcePreferences.settings.map { it.preferredBrowseProvider }.distinctUntilChanged(),
+                sourceRouter.registry.revision) { preferred, _ -> preferred }
+                .collect { preferred -> if (!isRestoringPlayback) publishWidgetPlayback(preferred) }
+        }
         systemLyricsBridge = SystemLyricsBridge(this, player, lyricManager, mediaSession)
         flymeLyricsPublisher = FlymeStatusBarLyricsPublisher(this, player, lyricManager, flymeNotificationProvider)
         scope.launch {
@@ -671,10 +679,14 @@ class MusicService : MediaLibraryService(),
         val savedScene = PrivateFmScene.decode(preferences?.get(PrivateFmSceneKey))
         val savedMode = PrivateFmMode.entries.firstOrNull { it.storageKey == preferences?.get(PrivateFmModeKey) }
             ?.takeUnless { it == PrivateFmMode.SCENE && savedScene == null } ?: PrivateFmMode.DEFAULT
-        val mode = if (requestedMode == null) savedMode else PrivateFmMode.entries
+        val selectedMode = if (requestedMode == null) savedMode else PrivateFmMode.entries
             .firstOrNull { it.name == requestedMode || it.storageKey == requestedMode } ?: return
-        if (mode == savedMode && (requestedScene == null || requestedScene.equals(savedScene?.code, ignoreCase = true)) &&
-            queueManager.isFmMode && queueManager.similarFmSourceIds == null &&
+        sourceRouter.registry.awaitInitialized()
+        val owner = widgetRadioOwner(sourcePreferences.snapshot().preferredBrowseProvider) ?: return
+        val supportsModes = queueFeatures.supportsPrivateFmModes(owner.id)
+        val mode = if (supportsModes) selectedMode else PrivateFmMode.DEFAULT
+        if (owner.id == queueManager.fmProviderId && queueManager.isFmMode && queueManager.similarFmSourceIds == null &&
+            (!supportsModes || mode == savedMode && (requestedScene == null || requestedScene.equals(savedScene?.code, ignoreCase = true))) &&
             queueManager.privateFmError.value == null && player.currentMediaItem != null
         ) {
             if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
@@ -682,31 +694,17 @@ class MusicService : MediaLibraryService(),
             player.play()
             return
         }
-
-        sourceRouter.registry.awaitInitialized()
-        val ready = sourceRouter.registry.providers.value.filter {
-            it.status == SourceStatus.READY && "personalRadio" in (it as? SourceFeatureCapability)?.features
-                ?.get("discovery").orEmpty()
-        }
-        if (ready.isEmpty()) return
-        val current = player.currentMetadata?.trackRef?.providerId
-        val preferred = try {
-            sourceFeatures.current("widget-radio").providerId
-        } catch (_: SourceException) {
-            null
-        }
-        val owner = ready.firstOrNull { it.id == current } ?: ready.firstOrNull { it.id == preferred } ?: ready.first()
         val scene = when {
             mode != PrivateFmMode.SCENE -> null
             requestedScene == null || requestedScene.equals(savedScene?.code, ignoreCase = true) -> savedScene ?: return
             else -> queueManager.loadPrivateFmScenes(owner.id)
                 .firstOrNull { it.code.equals(requestedScene, ignoreCase = true) } ?: return
         }
-        if (mode != savedMode || scene != savedScene) dataStore.edit {
+        if (supportsModes && (mode != savedMode || scene != savedScene)) dataStore.edit {
             it[PrivateFmModeKey] = mode.storageKey
             if (scene != null) it[PrivateFmSceneKey] = scene.encode() else it.remove(PrivateFmSceneKey)
         }
-        queueManager.setPrivateFmMode(mode, scene, refreshActiveSession = false)
+        if (supportsModes) queueManager.setPrivateFmMode(mode, scene, refreshActiveSession = false)
         val build = queueManager.startFmModeById(null, providerId = owner.id)
         build.awaitWidgetQueue()
         if (!build.isCancelled && queueManager.privateFmError.value == null) {
@@ -765,12 +763,23 @@ class MusicService : MediaLibraryService(),
         if (MusicWidgets.hasLikeWidgets(this)) refreshNotificationLike()
     }
 
-    private fun publishWidgetPlayback() {
-        if (!::queueManager.isInitialized) return
-        val radio = queueManager.privateFmMode.value.takeIf {
-            queueManager.isFmMode && queueManager.similarFmSourceIds == null
+    private fun widgetRadioOwner(preferred: String?): MusicProvider? {
+        val ready = sourceRouter.registry.providers.value.filter {
+            it.status == SourceStatus.READY && "personalRadio" in (it as? SourceFeatureCapability)?.features
+                ?.get("discovery").orEmpty()
         }
-        MusicWidgets.publish(this, player, radio)
+        val current = player.currentMetadata?.trackRef?.providerId
+            ?: player.currentMediaItem?.mediaId?.let { TrackRefCodec.decode(it)?.providerId }
+        return ready.firstOrNull { it.id == queueManager.fmProviderId } ?: ready.firstOrNull { it.id == current }
+            ?: ready.firstOrNull { it.id == preferred } ?: ready.firstOrNull()
+    }
+
+    private fun publishWidgetPlayback(preferred: String? = sourcePreferences.latest?.preferredBrowseProvider) {
+        if (!::queueManager.isInitialized) return
+        val personalRadio = queueManager.isFmMode && queueManager.similarFmSourceIds == null
+        val supportsModes = widgetRadioOwner(preferred)?.id?.let(queueFeatures::supportsPrivateFmModes) == true
+        val radio = if (supportsModes) queueManager.privateFmMode.value else PrivateFmMode.DEFAULT
+        MusicWidgets.publish(this, player, radio.takeIf { personalRadio }, supportsModes)
     }
 
     private fun syncWidgetProgress() {
@@ -838,6 +847,7 @@ class MusicService : MediaLibraryService(),
                 val (preferences, restoredState) = withContext(Dispatchers.IO) {
                     val preferences = context.dataStore.data.firstOrNull() ?: return@withContext null
                     val restored = playbackPersistence.load()?.withRestorePreferences(preferences)?.let { snapshot ->
+                        if (snapshot.isFmMode) sourceRouter.registry.awaitInitialized()
                         val items = playbackPersistence.restoreItems(snapshot)
                         val current = items.getOrNull(snapshot.currentIndex.coerceIn(0, items.lastIndex.coerceAtLeast(0)))
                         val online = getSystemService(ConnectivityManager::class.java)?.let { it.activeNetwork != null } ?: true
@@ -861,16 +871,14 @@ class MusicService : MediaLibraryService(),
                     val restoredItems = restoredState.second
                     val restoredIndex = snapshot.currentIndex.coerceIn(restoredItems.indices)
                     queueTitle = snapshot.queueTitle
-                    queueManager.restoreFmMode(
-                        snapshot.isFmMode,
-                        snapshot.similarFmSourceIds,
-                        snapshot.queueAutoplayEnabled,
-                    )
                     player.shuffleModeEnabled = false
                     player.setMediaItems(
                         restoredItems,
                         restoredIndex,
                         snapshot.positionMs.coerceAtLeast(0L),
+                    )
+                    queueManager.restoreFmMode(
+                        snapshot.isFmMode, snapshot.similarFmSourceIds, snapshot.queueAutoplayEnabled, snapshot.fmProviderId,
                     )
                     queueManager.restoreQueueAutoplayStartIndex(snapshot.queueAutoplayStartIndex)
                     player.repeatMode = snapshot.repeatMode.coerceIn(
@@ -937,6 +945,7 @@ class MusicService : MediaLibraryService(),
             isFmMode = queueManager.isFmMode,
             playlistSource = queueManager.playlistSource,
             similarFmSourceIds = queueManager.similarFmSourceIds,
+            fmProviderId = queueManager.fmProviderId,
             queueAutoplayEnabled = queueManager.queueAutoplayEnabled.value,
             queueAutoplayStartEntryId = queueManager.queueAutoplayStartEntryId.value,
             sourceContentContext = queueManager.captureSourceContentContext(),
@@ -953,7 +962,7 @@ class MusicService : MediaLibraryService(),
             player, queueTitle, queueManager.isFmMode, queueManager.playlistSource,
             queueManager.similarFmSourceIds,
             queueManager.queueAutoplayEnabled.value, queueManager.queueAutoplayStartEntryId.value,
-            queueManager.captureSourceContentContext(),
+            queueManager.captureSourceContentContext(), fmProviderId = queueManager.fmProviderId,
         )
         runCatching {
             runBlocking(Dispatchers.IO) { playbackPersistence.save(snapshot) }
@@ -1392,7 +1401,8 @@ class MusicService : MediaLibraryService(),
         val actual = mediaUriProvider.resolvedMediaSource(mediaId)?.resolution
         if (platformHistorySuppressedFor == mediaId || !canReportProviderPlayback(ref, actual)) return null
         val provider = sourceRouter.registry.provider(ref.providerId) as? SourceFeatureCapability ?: return null
-        if ("recordPlaybackStart" !in provider.features["history"].orEmpty()) return null
+        val actions = provider.features["history"].orEmpty()
+        if ("recordPlaybackStart" !in actions && "recordPlaybackDuration" !in actions) return null
         return ref
     }
 

@@ -160,6 +160,7 @@
     <string name="podcast_subscriptions_sign_in">Sign in to view subscriptions</string>
     <string name="podcast_subscriptions_sign_in_description">Your podcast subscriptions are synced with NetEase Cloud Music.</string>
     <string name="cloud_music">Cloud Music</string>
+    <string name="cloud_music_empty">Your cloud library is empty</string>
     <string name="cloud_music_quota">%1$s of %2$s used</string>
     <string name="load_failed">Couldn’t load content</string>
     <string name="retry">Retry</string>
@@ -510,6 +511,7 @@
     <string name="search_type_podcast">Podcasts</string>
     <string name="search_type_history">History</string>
     <string name="search_discovery">Search Discovery</string>
+    <string name="search_hot_queries">Trending searches</string>
     <string name="search_popular_recommendations">Popular Recommendations</string>
     <string name="search_browse_categories">Browse Categories</string>
     <string name="search_category_rankings">Charts</string>
@@ -772,6 +774,7 @@
     <string name="clear_history">Clear history</string>
     <string name="no_listening_history">No listening history</string>
     <string name="no_listening_history_description">Recent songs from NetEase Music will appear here.</string>
+    <string name="no_listening_history_description_generic">Songs you recently played on this music account will appear here.</string>
     <string name="download_management">Downloads</string>
     <string name="clear_downloads">Clear downloads</string>
     <string name="download_filter_all">All</string>
@@ -832,6 +835,7 @@
     <string name="player_automix_active">AutoMix active</string>
     <string name="player_automix_transitioning_to">Transitioning to %1$s</string>
     <string name="track_quality_unavailable">No available quality information</string>
+    <string name="track_find_alternate_version">Find another playable version</string>
     <string name="track_alternate_version_badge">Alt version</string>
     <string name="track_alternate_version_empty">No playable version found</string>
     <string name="track_quality_local_file">Local File</string>
@@ -901,6 +905,7 @@
     <string name="listening_stats_empty_message">The music you listen to will appear here.</string>
     <string name="listening_stats_year_empty">No annual report yet</string>
     <string name="listening_stats_year_empty_message">Your annual listening summary will appear when NetEase makes it available.</string>
+    <string name="listening_stats_year_empty_message_generic">Your annual listening summary will appear when your music service publishes it.</string>
     <string name="listening_stats_hours_minutes">%1$s hr %2$s min</string>
     <string name="listening_stats_minutes">%1$s min</string>
     <string name="listening_stats_less_minute">Less than a minute</string>
@@ -909,7 +914,9 @@
     <string name="listening_stats_next_day">Next day</string>
     <string name="listening_stats_info_title">About listening activity</string>
     <string name="listening_stats_info_message">Listening time is synced from your NetEase Music account. Weekly and monthly reports may take time to update. Annual summaries appear when NetEase makes them available.</string>
+    <string name="listening_stats_info_message_generic">Listening time syncs from your music account. Reports may take time to update.</string>
     <string name="listening_stats_source">Synced from NetEase Music</string>
+    <string name="listening_stats_source_generic">Synced from your music account</string>
     <string name="listening_stats_year_songs">%1$s songs played</string>
     <string name="listening_stats_refreshing">Updating…</string>
     <string name="listening_stats_load_failed">Unavailable</string>
@@ -1042,6 +1049,7 @@
     <string name="listening_cumulative_songs">Songs Listened</string>
     <string name="listening_song_count">%1$s songs</string>
     <string name="listening_account_total_context">All-time total for this NetEase account</string>
+    <string name="listening_rank_period_empty">No songs ranked in this period</string>
     <string name="listening_rank_week_context">Your plays in the past week</string>
     <string name="listening_rank_all_time_context">Your all-time plays</string>
     <string name="listening_rank_play_count">%1$s plays</string>

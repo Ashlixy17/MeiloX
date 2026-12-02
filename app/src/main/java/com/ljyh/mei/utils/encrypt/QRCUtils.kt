@@ -498,7 +498,17 @@ object QRCUtils {
     }
 
     private fun decompressZlib(data: ByteArray): ByteArray {
-        return InflaterInputStream(ByteArrayInputStream(data)).readBytes()
+        return InflaterInputStream(ByteArrayInputStream(data)).use { stream ->
+            val output = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val read = stream.read(buffer)
+                if (read < 0) break
+                require(output.size() + read <= 1024 * 1024) { "QRC lyric exceeds size limit" }
+                output.write(buffer, 0, read)
+            }
+            output.toByteArray()
+        }
     }
 
     fun byteArrayToHex(bytes: ByteArray): String {

@@ -39,6 +39,7 @@ enum class LyricVariant(val source: LyricSource) {
     QqQrc(LyricSource.QQMusic),
     QqLrc(LyricSource.QQMusic),
     ProviderLrc(LyricSource.Provider),
+    ProviderQrc(LyricSource.Provider),
 }
 
 sealed class LyricSourceData(val source: LyricSource, val priority: Int) {

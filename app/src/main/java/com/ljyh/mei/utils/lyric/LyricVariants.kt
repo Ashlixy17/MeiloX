@@ -52,7 +52,11 @@ internal fun buildLyricVariants(
         }
     }
     sources.filterIsInstance<LyricSourceData.Provider>().firstOrNull()?.let { source ->
-        addVersion(LyricSource.Provider, false) { LRCParser.parse(source.lyric.text, source.lyric.translation) }
+        val lyric = source.lyric
+        lyric.wordTimed?.let { words ->
+            addVersion(LyricSource.Provider, true) { attachPhonetics(QRCParser.parse(words, lyric.translation), lyric.romanization) }
+        }
+        addVersion(LyricSource.Provider, false) { attachPhonetics(LRCParser.parse(lyric.text, lyric.translation), lyric.romanization) }
     }
 }
 
@@ -60,7 +64,7 @@ internal fun lyricVariantOf(data: LyricData): LyricVariant? = when (data.source)
     LyricSource.AM -> LyricVariant.AppleMusic
     LyricSource.NetEaseCloudMusic -> if (data.isVerbatim) LyricVariant.NeteaseYrc else LyricVariant.NeteaseLrc
     LyricSource.QQMusic -> if (data.isVerbatim) LyricVariant.QqQrc else LyricVariant.QqLrc
-    LyricSource.Provider -> LyricVariant.ProviderLrc
+    LyricSource.Provider -> if (data.isVerbatim) LyricVariant.ProviderQrc else LyricVariant.ProviderLrc
     LyricSource.Empty, LyricSource.Loading -> null
 }
 

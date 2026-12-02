@@ -39,6 +39,21 @@ class LyricCacheTest {
     private val translation = "[00:15.80]Translated line"
 
     @Test
+    fun sourceWordTimingAndRomanizationSurviveSelectionAndCache() {
+        val actions = listOf(LyricSourceData.Provider(SourceLyrics(lrc, translation, qrc, "[00:15.80]pronunciation")))
+        val variants = buildLyricVariants(actions)
+        assertEquals(listOf(LyricVariant.ProviderQrc, LyricVariant.ProviderLrc), variants.map(::lyricVariantOf))
+        assertEquals(LyricVariant.ProviderQrc, lyricVariantOf(mergeLyrics(actions)))
+        for (variant in variants) {
+            val stored = requireNotNull(buildLyricCacheUpdate("fixture", variant, buildCacheInfo(actions, variant), null))
+            val restored = requireNotNull(stored.toLyricData())
+            assertEquals(lyricVariantOf(variant), lyricVariantOf(restored))
+            val line = restored.lyricLine.lines.single()
+            assertEquals("pronunciation", (line as KaraokeLine).phonetic)
+        }
+    }
+
+    @Test
     fun privatePlaybackAndDownloadsStayWithTheirNeteaseSession() = runTest {
         val netease = TrackRef(ProviderIds.NETEASE, "42")
         assertTrue(LyricRequest.Playback.allowsPrivate(netease))
@@ -131,10 +146,11 @@ class LyricCacheTest {
             LyricSourceData.AM("""<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="00:01.000" end="00:02.000"><span begin="00:01.000" end="00:02.000">Apple</span></p></div></body></tt>"""),
             LyricSourceData.Provider(SourceLyrics("[00:01.00]Origin", "[00:01.00]Origin translation")),
         )
+        val available = LyricVariant.entries.toSet() - LyricVariant.ProviderQrc
         val variants = buildLyricVariants(sources)
-        assertEquals(LyricVariant.entries.toSet(), variants.mapNotNull(::lyricVariantOf).toSet())
+        assertEquals(available, variants.mapNotNull(::lyricVariantOf).toSet())
         val candidates = loadedLyricCandidates(metadata, variants)
-        assertEquals(LyricVariant.entries.toSet(), candidates.mapNotNull { it.variant }.toSet())
+        assertEquals(available, candidates.mapNotNull { it.variant }.toSet())
         assertTrue(candidates.all { it.key.contains(metadata.lyricStorageKey()) })
         assertEquals(LyricSource.AM, mergeLyrics(sources).source)
         val own = mergeLyrics(selectLyricSources(sources, LyricSource.Provider))

@@ -61,6 +61,7 @@ data class PodcastDetailUiState(
     val isLoadingMore: Boolean = false,
     val loadMoreError: String? = null,
     val isUpdatingSubscription: Boolean = false,
+    val canSubscribe: Boolean = false,
 )
 
 @HiltViewModel
@@ -328,7 +329,8 @@ class PodcastDetailViewModel @Inject constructor(
             runCatching { repository.podcastDetail(id, isVoiceCollection = isVoiceCollection) }
                 .onSuccess {
                     if (loadedId == id && generation == requestGeneration) {
-                        _state.value = PodcastDetailUiState(isLoading = false, detail = it)
+                        _state.value = PodcastDetailUiState(isLoading = false, detail = it,
+                            canSubscribe = repository.features().supports("podcasts", "setPodcastSubscribed"))
                     }
                 }
                 .onFailure { error ->
@@ -374,7 +376,7 @@ class PodcastDetailViewModel @Inject constructor(
 
     fun toggleSubscription() {
         val detail = _state.value.detail ?: return
-        if (isVoiceCollection || detail.podcast.isPrivate || _state.value.isUpdatingSubscription) return
+        if (!_state.value.canSubscribe || isVoiceCollection || detail.podcast.isPrivate || _state.value.isUpdatingSubscription) return
         viewModelScope.launch {
             val target = !detail.podcast.isSubscribed
             _state.value = _state.value.copy(

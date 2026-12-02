@@ -160,6 +160,7 @@
     <string name="podcast_subscriptions_sign_in">登录后查看订阅</string>
     <string name="podcast_subscriptions_sign_in_description">播客订阅将与网易云音乐账号同步。</string>
     <string name="cloud_music">云盘</string>
+    <string name="cloud_music_empty">云盘里还没有歌曲</string>
     <string name="cloud_music_quota">已使用 %1$s，共 %2$s</string>
     <string name="load_failed">内容加载失败</string>
     <string name="retry">重试</string>
@@ -510,6 +511,7 @@
     <string name="search_type_podcast">播客</string>
     <string name="search_type_history">历史</string>
     <string name="search_discovery">搜索发现</string>
+    <string name="search_hot_queries">热搜</string>
     <string name="search_popular_recommendations">热门推荐</string>
     <string name="search_browse_categories">浏览类别</string>
     <string name="search_category_rankings">排行榜</string>
@@ -772,6 +774,7 @@
     <string name="clear_history">清空历史</string>
     <string name="no_listening_history">暂无播放记录</string>
     <string name="no_listening_history_description">网易云音乐中的最近播放会显示在这里。</string>
+    <string name="no_listening_history_description_generic">这里会显示当前音乐账号最近播放的歌曲。</string>
     <string name="download_management">下载管理</string>
     <string name="clear_downloads">清空下载</string>
     <string name="download_filter_all">全部</string>
@@ -832,6 +835,7 @@
     <string name="player_automix_active">自动混音中</string>
     <string name="player_automix_transitioning_to">正在过渡到%1$s</string>
     <string name="track_quality_unavailable">暂无可用音质信息</string>
+    <string name="track_find_alternate_version">查找可播的其他版本</string>
     <string name="track_alternate_version_badge">其它版本可播</string>
     <string name="track_alternate_version_empty">暂无可播放的版本</string>
     <string name="track_quality_local_file">本地文件</string>
@@ -901,6 +905,7 @@
     <string name="listening_stats_empty_message">让喜欢的音乐，留下新的足迹。</string>
     <string name="listening_stats_year_empty">年度足迹还未生成</string>
     <string name="listening_stats_year_empty_message">网易云生成年度报告后，你可以在这里查看。</string>
+    <string name="listening_stats_year_empty_message_generic">音乐服务发布年度报告后，你可以在这里查看。</string>
     <string name="listening_stats_hours_minutes">%1$s小时%2$s分钟</string>
     <string name="listening_stats_minutes">%1$s分钟</string>
     <string name="listening_stats_less_minute">不足1分钟</string>
@@ -909,7 +914,9 @@
     <string name="listening_stats_next_day">后一天</string>
     <string name="listening_stats_info_title">关于听歌足迹</string>
     <string name="listening_stats_info_message">收听时长同步自你的网易云音乐账号。周、月报告可能稍有延迟；年度足迹将在网易云生成报告后显示。</string>
+    <string name="listening_stats_info_message_generic">听歌时长由当前音乐账号同步，报告可能稍有延迟。</string>
     <string name="listening_stats_source">同步自网易云音乐</string>
+    <string name="listening_stats_source_generic">同步自当前音乐账号</string>
     <string name="listening_stats_year_songs">播放过 %1$s 首歌曲</string>
     <string name="listening_stats_refreshing">正在更新…</string>
     <string name="listening_stats_load_failed">暂不可用</string>
@@ -1042,6 +1049,7 @@
     <string name="listening_cumulative_songs">累计听歌</string>
     <string name="listening_song_count">%1$s 首</string>
     <string name="listening_account_total_context">此网易云账号的全部听歌记录</string>
+    <string name="listening_rank_period_empty">这一期没有上榜歌曲</string>
     <string name="listening_rank_week_context">最近一周内，你对每首歌的播放次数</string>
     <string name="listening_rank_all_time_context">你对每首歌的累计播放次数</string>
     <string name="listening_rank_play_count">%1$s 次</string>

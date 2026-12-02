@@ -3,6 +3,7 @@ package com.ljyh.mei.data.repository
 import androidx.paging.PagingSource.LoadParams
 import androidx.paging.PagingSource.LoadResult
 import com.ljyh.mei.data.model.api.CommentSortType
+import com.ljyh.mei.data.model.api.CommentResourceType
 import com.ljyh.mei.data.network.Resource
 import com.ljyh.mei.source.shared.OnlineComment
 import com.ljyh.mei.source.shared.OnlineCommentPage
@@ -10,11 +11,45 @@ import com.ljyh.mei.source.shared.OnlineCommentUser
 import com.ljyh.mei.ui.screen.comment.CommentComposerState
 import com.ljyh.mei.ui.screen.comment.CommentLikeState
 import com.ljyh.mei.ui.screen.comment.CommentPagingSource
+import com.ljyh.mei.ui.screen.comment.CommentSessions
+import com.ljyh.mei.ui.screen.comment.commentRouteType
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 
 class CommentRepositoryTest {
+    @Test
+    fun loginReopensTheOriginalCommentSourceAndRejectsRetiredAccountCallbacks() {
+        data class Session(val provider: String, val account: String?)
+        var preferred = "qqmusic"
+        var account: String? = null
+        val sessions = CommentSessions(null) { provider -> Session(provider ?: preferred, account) }
+        val guest = sessions.current
+        assertTrue(sessions.confirm(guest, guest.provider))
+        preferred = "another-source"
+        account = "listener-A"
+        assertTrue(sessions.retire(guest))
+        val signedIn = sessions.current
+        assertEquals(Session("qqmusic", "listener-A"), signedIn)
+        assertFalse(sessions.confirm(guest, "another-source"))
+        assertFalse(sessions.retire(guest))
+        assertSame(signedIn, sessions.current)
+        assertTrue(sessions.confirm(signedIn, signedIn.provider))
+        account = "listener-B"
+        assertTrue(sessions.retire(signedIn))
+        assertEquals(Session("qqmusic", "listener-B"), sessions.current)
+        assertFalse(sessions.confirm(signedIn, "qqmusic"))
+    }
+
+    @Test
+    fun commentRoutesKeepLegacySongsAndRejectUnknownResourceTypes() {
+        assertEquals(CommentResourceType.SONG, commentRouteType(null))
+        assertEquals(CommentResourceType.SONG, commentRouteType("track"))
+        assertEquals(CommentResourceType.ALBUM, commentRouteType("album"))
+        assertEquals(CommentResourceType.PLAYLIST, commentRouteType("playlist"))
+        assertNull(commentRouteType("artist"))
+    }
+
     @Test
     fun composerAndAcceptedLikeStatesPreventInvalidActions() {
         assertFalse(CommentComposerState(draft = " \n ").canSend)

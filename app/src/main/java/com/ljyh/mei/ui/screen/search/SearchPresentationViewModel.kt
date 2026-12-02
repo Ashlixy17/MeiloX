@@ -18,7 +18,11 @@ data class SearchRecommendation(val ref: PlaylistRef, val name: String, val artw
     val id get() = ref.playlistId
 }
 data class SearchBrowseCategory(val id: String, val title: String, val kind: String = "playlist")
-data class SourceSearchDiscovery(val recommendations: List<SearchRecommendation>, val categories: List<SearchBrowseCategory>)
+data class SourceSearchDiscovery(
+    val recommendations: List<SearchRecommendation>,
+    val categories: List<SearchBrowseCategory>,
+    val hotSearches: List<String> = emptyList(),
+)
 data class SourceSearchSuggestion(val id: String, val name: String, val type: SearchType)
 data class SearchDiscoveryState(val loading: Boolean = true, val discovery: SourceSearchDiscovery? = null, val error: Boolean = false)
 
@@ -33,7 +37,11 @@ internal fun parseSearchDiscovery(providerId: String, body: com.google.gson.Json
                     value.featureText("artworkUrl", true, 8192), value.featureText("copywriter", true, 1000), value.featureText("creatorNickname", true, 1000))
             } }
             val categories = body.get("categories")?.let(::parseSearchCategories).orEmpty()
-            return SourceSearchDiscovery(recommendations, categories)
+            val hotSearches = body.get("hotSearches")?.featureList(100).orEmpty().mapNotNull { word ->
+                word.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+                    ?.trim()?.takeIf { it.isNotEmpty() && it.length <= 200 }
+            }.distinct().take(10)
+            return SourceSearchDiscovery(recommendations, categories, hotSearches)
 }
 
 @Singleton

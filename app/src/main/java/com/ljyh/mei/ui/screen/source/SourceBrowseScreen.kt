@@ -974,7 +974,7 @@ fun SourceLibraryScreen(
             sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId, choices.map { it.id to it.displayName }, viewModel::selectProvider),
             if (LibraryCollection.FOLLOWED_ARTISTS in available && !showArtists) sourceOptionsHeaderAction("source-library-more", "line.3.horizontal.decrease", "媒体库分类", "", listOf("artists" to "关注歌手"), { showArtists = true }) else null,
             if (page == LibraryPage.Playlists && PlaylistEditAction.CREATE in (provider as? PlaylistEditCapability)?.playlistEditActions.orEmpty()) meiloxHeaderAction("source-library-create", "新建歌单", { navigateSourcePlaylistEditor(nav, selectedId) }) { SfIcon("plus", null) } else null,
-            if (page == LibraryPage.Cloud && cloudViewModel != null) meiloxHeaderAction("source-library-upload", stringResource(R.string.cloud_upload),
+            if (page == LibraryPage.Cloud && cloudViewModel != null && cloudState?.canUpload == true) meiloxHeaderAction("source-library-upload", stringResource(R.string.cloud_upload),
                 { cloudViewModel.upload() }, enabled = cloudState?.isUploading != true) { SfIcon("arrow.up.circle.fill", null) } else null,
             if (page == LibraryPage.History && historyState.canClearLocalHistory && historyViewModel != null)
                 meiloxHeaderAction("source-library-clear-history", stringResource(R.string.clear_history), historyViewModel::clearHistory) { SfIcon("trash", null) } else null,

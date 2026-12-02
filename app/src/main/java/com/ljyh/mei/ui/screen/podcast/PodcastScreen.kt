@@ -426,7 +426,7 @@ fun PodcastDetailScreen(
     val detail = state.detail
     val hasDetail = detail != null
     val isVoiceCollection = detail?.podcast?.isVoiceCollection == true
-    val showSubscription = hasDetail && !isVoiceCollection && detail?.podcast?.isPrivate != true
+    val showSubscription = hasDetail && state.canSubscribe && !isVoiceCollection && detail?.podcast?.isPrivate != true
     val queueId = if (isVoiceCollection) "voice_collection_$id" else "podcast_$id"
     var trackMenu by remember(id, hasDetail) { mutableStateOf<Pair<com.ljyh.mei.source.api.Track, androidx.compose.ui.geometry.Rect>?>(null) }
     val trackMenuAnchor = rememberTrackMenuAnchorState()
@@ -572,7 +572,7 @@ fun PodcastDetailScreen(
         headerMetadata = listOfNotNull(
             stringResource(R.string.podcast_program_count, count),
             if (detail?.podcast?.isPrivate == true) stringResource(R.string.private_playlist_only_me) else null,
-            if (!isVoiceCollection) stringResource(R.string.song_wiki_play_count, formatCompactCount(detail?.podcast?.playCount ?: 0)) else null,
+            detail?.podcast?.playCount?.takeUnless { isVoiceCollection }?.let { stringResource(R.string.song_wiki_play_count, formatCompactCount(it)) },
         ).joinToString(" · "),
         onPlayAll = { play() }, onShufflePlay = { play(shuffle = true) },
         headerActionIcon = Icons.Default.Add,

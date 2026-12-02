@@ -332,6 +332,10 @@ class ScriptNetworkPolicy(
         val (outgoing, sent) = cookieScope?.attach(original) ?: (original to 0)
         return exchange(requestClient.newCall(outgoing), ensureCurrent) { response, guard ->
             responsePayload(response, responseEncoding).apply {
+                if (sdkName == null && method in setOf("GET", "HEAD") && request.get("includeFinalUrl")?.asBoolean == true) {
+                    val finalUrl = validateTransportUrl(response.request.url.toString(), requireGrantedHost = true)
+                    addProperty("finalUrl", finalUrl.toString())
+                }
                 if (cookieScope != null) {
                     guard()
                     addProperty("flowCookiesSent", sent)

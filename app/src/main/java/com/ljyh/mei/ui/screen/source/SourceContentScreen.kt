@@ -442,13 +442,16 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                 if (declaredCount > 0) (declaredCount - matchingTracks.size).coerceAtLeast(0) else 4
             else -> 0
         }
+        val showCollectionAction = collections?.canWriteCollections == true && collections.canReadCollections &&
+            savedError != SourceErrorCode.UNSUPPORTED
         val detailMenu = detailMenuItems(
             downloadTitle = stringResource(R.string.album_download_all, count),
             subscriptionTitle = stringResource(if (ref is PlaylistRef) {
                 if (saved == true) R.string.detail_playlist_unsubscribe else R.string.detail_playlist_subscribe
             } else if (saved == true) R.string.album_unsubscribe else R.string.album_subscribe),
             subscribed = saved == true,
-            subscriptionEnabled = collections?.canWriteCollections == true && !busy && !savedLoading,
+            showSubscriptionAction = showCollectionAction,
+            subscriptionEnabled = !busy && !savedLoading,
             onDownload = { prepareDownload(it) }, onSelect = selection::start,
             onSubscribe = toggleCollection,
             onRefresh = { selection.finish(); viewModel.refresh() },
@@ -460,6 +463,15 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                     enabled = !busy, onClick = { navigateSourcePlaylistEditor(nav, ref.providerId, ref) }))
             }
             if (state.detail?.ref == ref) {
+                if ((playlist?.supportsComments == true || album?.supportsComments == true) &&
+                    "comments" in (provider as? SourceFeatureCapability)?.features?.get("social").orEmpty()) {
+                    add(GlasmioCascadingMenuItem(stringResource(R.string.comment_title), "bubble.left.and.bubble.right",
+                        onClick = { Screen.Comment.navigate(nav) {
+                            addPath(Uri.encode(ref.contentId))
+                            addQuery("providerId", Uri.encode(ref.providerId))
+                            addQuery("contentType", ref.type.wireName)
+                        } }))
+                }
                 val cover = state.artworkUrl
                 if (cover.isNotBlank()) add(GlasmioCascadingMenuItem(
                     title = stringResource(R.string.detail_save_cover),
@@ -529,7 +541,7 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
             onHeaderAction = toggleCollection,
             headerActionIcon = if (saved == true) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
             headerActionLabel = if (savedError != null) "重试" else if (saved == true) "取消收藏" else "收藏",
-            showHeaderAction = collections?.canWriteCollections == true && collections.canReadCollections,
+            showHeaderAction = showCollectionAction,
             headerActionPending = busy || savedLoading, isSubscribed = saved == true,
             onTrackClick = { metadata, index ->
                 if (selection.active) selection.toggle(metadata.mediaId)

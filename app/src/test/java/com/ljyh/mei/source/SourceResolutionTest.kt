@@ -2,6 +2,8 @@ package com.ljyh.mei.source
 
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.data.model.toMediaMetadata
+import com.ljyh.mei.playback.CompletedPlaybackHistorySession
+import com.ljyh.mei.playback.PlaybackHistoryReporter
 import com.ljyh.mei.ui.model.MoreAction
 import com.ljyh.mei.ui.model.availableFor
 import com.ljyh.mei.source.core.*
@@ -267,7 +269,12 @@ class SourceResolutionTest {
         val song = parser.cloud(com.google.gson.JsonParser.parseString("""{
             "id":"song-00042","name":"Song","artist":"Artist","album":"Album","durationMs":1000,"fileSize":10,"bitrate":320,"addTime":0
         }"""))
-        assertEquals(TrackRef("qq", "song-00042"), song.track.ref)
+        assertEquals(TrackRef("qq", "song-00042"), song.track?.ref)
+        val matchedFile = parser.cloud(com.google.gson.JsonParser.parseString("""{"id":"file/1","name":"Matched","trackId":"mid42"}"""))
+        assertEquals("file/1", matchedFile.id)
+        assertEquals(TrackRef("qq", "mid42"), matchedFile.track?.ref)
+        val unmatchedFile = parser.cloud(com.google.gson.JsonParser.parseString("""{"id":"file/2","name":"Original","trackId":null}"""))
+        assertNull(unmatchedFile.track)
         val comment = parser.comment(com.google.gson.JsonParser.parseString("""{
             "commentId":"comment:008","user":{"userId":"user:0007","nickname":"Listener"},
             "content":"A reply","time":1,"timeStr":"Now","liked":false,"likedCount":0,"replyCount":2
@@ -388,7 +395,7 @@ class SourceResolutionTest {
         catch (error: SourceException) { assertEquals(SourceErrorCode.PLUGIN, error.code) }
     }
 
-    @Test fun neteaseBrowserLoginStartsEachAttemptWithoutThePreviousWebSession() {
+    @Test fun browserLoginCanStartEachAttemptWithoutThePreviousWebSession() {
         val netease = ProviderInstanceId("script:org.meilox.source.netease:default")
         val owner = SourceWebOwner(setOf("music.example.com"), mapOf("music.example.com" to "MUSIC_A=previous"),
             SourceAccount(SourceAccountRef(netease, ProviderAccountId("A")), "Previous"), "fixture")
@@ -414,6 +421,12 @@ class SourceResolutionTest {
             assertEquals(anchor, ordinary.browserProfileName)
             assertSame(owner, ordinary.owner)
         }
+        parameters.addProperty("freshProfile", true)
+        val qq = request(provider = "qqmusic", instance = ProviderInstanceId("script:org.meilox.qqmusic:default"), action = "wechatWebLogin")
+        assertNotEquals(anchor, qq.browserProfileName)
+        assertNull(qq.owner.account)
+        assertTrue(qq.owner.cookieHeaders.isEmpty())
+        assertThrows(SourceException::class.java) { request(type = "web.page") }
     }
 
     @Test fun webMultipartKeepsSelectedFilesNativeAndPreservesRepeatedFields() {
@@ -474,7 +487,7 @@ class SourceResolutionTest {
         override var version = "1"
         override var status = SourceStatus.READY
         override var capabilities = setOf(SourceCapability.FEATURES)
-        override val features = mapOf("account" to setOf("login"), "login" to setOf("webLogin", "logout"),
+        override var features = mapOf("account" to setOf("login"), "login" to setOf("webLogin", "logout"),
             "discovery" to setOf("cloudShuffle", "officialShuffle", "shufflePolicy"))
         override val accountRevision = kotlinx.coroutines.flow.MutableStateFlow("account-A")
         val calls = mutableListOf<com.google.gson.JsonObject>()
@@ -504,6 +517,32 @@ class SourceResolutionTest {
                     committedRevision = null
                 }
             }
+        }
+    }
+
+    @Test fun durationOnlyReportsUseActualPlayedTimeAndTheAccountBoundAtStart() = runBlocking {
+        val source = EffectProvider().apply { features = mapOf("history" to setOf("recordPlaybackDuration")) }
+        val router = SourceRouter(ProviderRegistry(listOf(source)))
+        val executor = SourceFeatureExecutor(router)
+        val recorded = CompletableDeferred<Unit>()
+        source.respond = { recorded.complete(Unit); com.google.gson.JsonPrimitive(true) }
+        val reporter = PlaybackHistoryReporter { providerId, scope ->
+            assertEquals(source.id, providerId)
+            BoundSourceFeatures(router, executor, source, source.accountRevision.value, scope, SourceHostEffectHandler.Unsupported)
+        }
+        try {
+            reporter.recordStart("first", TrackRef(source.id, "first"), 1_000, "First", "", 60_000)
+            source.accountRevision.value = "account-B"
+            reporter.recordDuration(CompletedPlaybackHistorySession("first", 2_500, 1_000, "skip"), 5_000)
+            reporter.recordStart("second", TrackRef(source.id, "second"), 5_000, "Second", "", 80_000)
+            reporter.recordDuration(CompletedPlaybackHistorySession("second", 3_400, 5_000, "skip"), 10_000)
+            withTimeout(5_000) { recorded.await() }
+            val report = source.calls.single()
+            assertEquals("second", report["songId"].asString)
+            assertEquals(3_400L, report["playedDurationMs"].asLong)
+            assertEquals(3, report["timeSeconds"].asInt)
+        } finally {
+            reporter.close()
         }
     }
 

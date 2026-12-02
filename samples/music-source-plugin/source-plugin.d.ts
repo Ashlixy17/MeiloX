@@ -39,14 +39,14 @@ export interface Page<T> { items: T[]; hasMore: boolean; nextCursor?: string | n
 export type PlaylistEditAction = 'create' | 'update' | 'delete' | 'addTracks' | 'removeTracks' | 'reorderTracks';
 export interface Playlist {
   playlistId: string; title: string; artworkUrl?: string; creatorName?: string;
-  trackCount?: number; description?: string; editableActions?: PlaylistEditAction[]; playCount?: number | null;
+  trackCount?: number; description?: string; editableActions?: PlaylistEditAction[]; playCount?: number | null; supportsComments?: boolean;
 }
 /** Complete ordered IDs (including repeats) and optional hydrated metadata, owned/cached by the host. */
 export interface PlaylistSnapshot extends Playlist { trackIds?: string[]; tracks?: Track[] }
 export interface Album {
   albumId: string; title: string; artworkUrl?: string;
   artists?: Array<string | { name: string; artistId?: string }>; trackCount?: number;
-  description?: string; publishedAtMs?: number;
+  description?: string; publishedAtMs?: number; supportsComments?: boolean;
 }
 /** Optional complete album index and requested metadata; retained only in the host cache. */
 export interface AlbumSnapshot extends Album { trackIds?: string[]; tracks?: Track[] }
@@ -90,6 +90,8 @@ export interface NetworkRequest {
   bodyEncoding?: 'utf8' | 'base64';
   /** Base64 leaves response.body empty and supplies response.bodyBase64. */
   responseEncoding?: 'utf8' | 'base64';
+  /** On a plain GET or HEAD, return the final URL if its HTTPS host is granted. */
+  includeFinalUrl?: boolean;
   /** Explicitly declared host codec; it does not authorize extra network domains. */
   sdk?: NetworkSdk;
   /** Pure NetEase wire encoding; the source supplies URL, headers, cookies and complete JSON body. */
@@ -103,6 +105,7 @@ export interface NetworkRequest {
 }
 export interface HostRequest { request: NetworkRequest; state?: JsonValue }
 export interface HttpHostResponse {
+  finalUrl?: string;
   status: number; headers: Record<string, string>; body: string; setCookies: string[];
   bodyBase64?: string; error?: never;
 }
@@ -119,7 +122,7 @@ export type HostEffect =
   | { type: 'files.pick'; parameters: { mimeTypes?: string[]; multiple?: false } }
   | { type: 'files.upload'; parameters: { handle: string; url: string; method: 'POST' | 'PUT'; headers?: Record<string, string>; offset: 0; length: number } }
   | { type: 'sdk.call'; parameters: { name: EffectSdk; arguments?: JsonObject } }
-  | { type: 'web.auth'; parameters: WebEffectParameters & { cookieNames: string[] } }
+  | { type: 'web.auth'; parameters: WebEffectParameters & { cookieNames: string[]; freshProfile?: boolean } }
   | { type: 'web.page'; parameters: WebEffectParameters }
   | { type: 'qr.scan'; parameters: Record<string, never> }
   | { type: 'sms.compose'; parameters: { destination: string; body: string } }
@@ -214,7 +217,7 @@ export interface AccountProfile {
   playlistSubscribedCount?: number | null; artistId?: string | null; hasVerifiedIdentity?: boolean;
 }
 export interface AccountDetail { profile: AccountProfile; level: number; listenSongs?: number | null; createDays?: number | null }
-export interface AccountPlaylist { id: string; name: string; coverUrl?: string | null; trackCount: number; creatorId?: string | null; creatorName?: string | null }
+export interface AccountPlaylist { id: string; name: string; coverUrl?: string | null; trackCount: number; creatorId?: string | null; creatorName?: string | null; isLikedPlaylist?: boolean }
 export interface AccountPlaylistPage { playlists: AccountPlaylist[]; hasMore: boolean; nextOffset: number }
 export interface AccountConnectionPage { users: AccountProfile[]; hasMore: boolean; nextOffset: number }
 export interface AccountDevice { key: string; name: string; region: string; lastActiveTime: number; current: boolean; os: string }
@@ -229,6 +232,7 @@ export interface MusicianAccount { musician: boolean; dj: boolean; creator: bool
 export interface ListeningStatsReport {
   period: 'Week' | 'Month'; startTimeMs: number; endTimeMs: number; totalMinutes: number; listenedDays: number;
   bins: Array<{ period: string; durationMinutes: number }>; isCurrent: boolean;
+  partialPeriod?: boolean; hasPreviousPeriod?: boolean;
   sections?: Array<{ type: 'LateSleep' | 'EarlySleep' | 'DurationIncrease' | 'DurationDecrease' | 'LikedSongsPercent' | 'RecommendedSongsPercent'; value: number }>;
 }
 export interface ListeningStatsYear { year: number; totalSeconds: number; songCount?: number | null }
@@ -237,6 +241,13 @@ export interface AccountSong {
   coverUrl?: string | null; durationMs: number; playedAt?: number | null;
 }
 export interface UserPlayRecord { song: AccountSong; playCount?: number | null; score?: number | null }
+export interface UserPlayRecordPage {
+  records: UserPlayRecord[];
+  /** Actual period from the source, YYYYMMDD for a week or YYYYMM for a month. */
+  date: string;
+  /** Unique selectable periods in descending order, including date. */
+  availableDates: string[];
+}
 export interface CloudSong {
   id: string; name: string; artist: string; album: string; coverUrl?: string | null;
   durationMs: number; fileSize: number; bitrate: number; addTime: number;
@@ -319,6 +330,9 @@ export interface SharedFeatureResults {
   'stats.listeningStatsReport': ListeningStatsReport;
   'stats.listeningStatsYears': ListeningStatsYear[];
   'stats.userPlayRecords': UserPlayRecord[];
+  /** Parameters are { userId: string, period: 'week' | 'month', date?: string }. */
+  'stats.userPlayRecordPage': UserPlayRecordPage;
+  'stats.userPlayRecordPeriods': Array<'week' | 'month' | 'allTime'>;
   'stats.recentSongs': AccountSong[];
   'cloud.cloudSongs': CloudPage;
   'podcasts.podcastHome': PodcastHome;
@@ -348,7 +362,7 @@ export interface Plugin {
   'catalog.tracks'?(params: { trackIds: string[] }, context: Context): Result<Track[]>;
   'playback.resolve'?(params: { trackId: string; quality: string; cursor?: string }, context: Context): Result<AudioResource | PlaybackContinuation>;
   'playback.qualities'?(params: { trackId: string; cursor?: string }, context: Context): Result<string[] | QualityPage>;
-  'lyrics.get'?(params: { trackId: string }, context: Context): Result<{ text: string; translation?: string } | null>;
+  'lyrics.get'?(params: { trackId: string }, context: Context): Result<{ text: string; translation?: string; romanization?: string; encodedQrc?: string; encodedRomanization?: string } | null>;
   'feed.home'?(params: PageRequest & { categoryId?: string }, context: Context): Result<FeedPage>;
   'feed.discover'?(params: PageRequest & { categoryId?: string }, context: Context): Result<FeedPage>;
   'album.get'?(params: { albumId: string; metadataLimit?: number; includeTracks?: boolean }, context: Context): Result<AlbumSnapshot>;

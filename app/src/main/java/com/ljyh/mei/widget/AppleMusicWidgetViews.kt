@@ -196,7 +196,10 @@ internal class AppleMusicWidgetViews(private val context: Context) {
             ambience(current, covers)
             val start = transport(MusicWidgets.ACTION_START_FM)
             click(R.id.widget_apple_root, start)
+            val supportsModes = playback?.supportsRadioModes != false
+            setTextViewText(R.id.widget_apple_station_label_1, text(if (supportsModes) R.string.private_fm_default_mode else R.string.widget_radio))
             radioStations.forEach { station ->
+                setViewVisibility(station.root, if (supportsModes || station.mode == PrivateFmMode.DEFAULT) View.VISIBLE else View.GONE)
                 val active = playback?.playing == true && current != null && playback.radioMode == station.mode
                 val action = if (active) {
                     transport(MusicWidgets.ACTION_PLAY_PAUSE)
@@ -204,7 +207,7 @@ internal class AppleMusicWidgetViews(private val context: Context) {
                     MusicWidgets.transport(context, MusicWidgets.ACTION_START_FM, radioMode = station.mode.storageKey)
                 }
                 setImageViewResource(station.icon, if (active) R.drawable.widget_ic_pause else R.drawable.widget_ic_play)
-                setContentDescription(station.root, text(station.label) + ", " + text(if (active) R.string.widget_pause else R.string.widget_play))
+                setContentDescription(station.root, text(if (supportsModes) station.label else R.string.widget_radio) + ", " + text(if (active) R.string.widget_pause else R.string.widget_play))
                 click(station.root, action)
             }
         }

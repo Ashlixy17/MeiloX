@@ -16,7 +16,7 @@ internal fun GroupedSongRow(
     title: String,
     artist: String,
     leading: @Composable () -> Unit,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     showTopSeparator: Boolean,
     subtitle: String? = artist,
     detail: String? = null,

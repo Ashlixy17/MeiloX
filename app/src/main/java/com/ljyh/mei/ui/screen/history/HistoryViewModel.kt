@@ -2,11 +2,13 @@ package com.ljyh.mei.ui.screen.history
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.ljyh.mei.R
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.mediaId
 import com.ljyh.mei.data.model.room.HistoryItem
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.source.shared.SharedOnlineRepository
+import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.di.repository.HistoryRepository
@@ -29,7 +31,11 @@ data class HistoryUiState(
     val isRefreshing: Boolean = false,
     val error: String? = null,
     val canClearLocalHistory: Boolean = false,
-)
+    val providerId: String? = null,
+) {
+    val emptyDescriptionRes: Int get() = if (providerId == ProviderIds.NETEASE)
+        R.string.no_listening_history_description else R.string.no_listening_history_description_generic
+}
 
 @HiltViewModel
 class HistoryViewModel internal constructor(
@@ -99,6 +105,7 @@ class HistoryViewModel internal constructor(
         _state.value = _state.value.copy(
             items = mergeHistoryEntries(remoteEntries, localEntries),
             canClearLocalHistory = remoteEntries == null && localEntries.isNotEmpty(),
+            providerId = remoteRepository.providerId,
         )
     }
 }

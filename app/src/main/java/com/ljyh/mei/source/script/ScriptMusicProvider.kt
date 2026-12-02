@@ -954,7 +954,14 @@ internal class ScriptMusicProvider(
         requireRef(ref)
         val result = invoke("lyrics.get", JsonObject().apply { addProperty("trackId", ref.trackId) })
         if (result.isJsonNull) return@validated null
-        SourceLyrics(result.asJsonObject.get("text")?.asString ?: invalid(), result.asJsonObject.get("translation")?.asString)
+        val row = result.asJsonObject
+        fun decodedQrc(field: String): String? {
+            val encoded = row.get(field)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString ?: return null
+            if (encoded.length !in 16..262144 || encoded.length % 16 != 0 || encoded.any { it.digitToIntOrNull(16) == null }) return null
+            return com.ljyh.mei.utils.encrypt.QRCUtils.decodeLyric(encoded).takeIf(String::isNotBlank)
+        }
+        SourceLyrics(row.get("text")?.asString ?: invalid(), row.get("translation")?.asString, decodedQrc("encodedQrc"),
+            row.get("romanization")?.asString ?: decodedQrc("encodedRomanization"))
     }
 
     override fun acceptsResource(resource: AudioResource): Boolean = ScriptAudioResources.isRegistered(resource.uri)

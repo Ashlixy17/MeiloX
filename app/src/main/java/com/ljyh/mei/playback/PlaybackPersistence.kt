@@ -95,6 +95,7 @@ data class PlaybackSnapshot(
     val queueAutoplayEnabled: Boolean = false,
     val queueAutoplayStartIndex: Int? = null,
     val sourceContentContext: SourceContentQueueSnapshot? = null,
+    val fmProviderId: String? = null,
 ) {
     val isFmMode: Boolean
         get() = sourceType == SOURCE_PERSONAL_FM || queueAutoplayEnabled
@@ -176,6 +177,7 @@ class PlaybackPersistence(
         queueAutoplayEnabled: Boolean = false,
         queueAutoplayStartEntryId: String? = null,
         sourceContentContext: SourceContentQueueSnapshot? = null,
+        fmProviderId: String? = null,
     ): PlaybackSnapshot {
         val items = cachedItems ?: buildList(player.mediaItemCount) {
             repeat(player.mediaItemCount) { index ->
@@ -198,6 +200,7 @@ class PlaybackPersistence(
             playlistSource = if (!isFmMode || preserveQueueAutoplay) playlistSource else null,
             sourceContentContext = sourceContentContext?.takeUnless { isFmMode },
             similarFmSourceIds = if (isFmMode) similarFmSourceIds else null,
+            fmProviderId = fmProviderId.takeIf { isFmMode },
             queueAutoplayEnabled = preserveQueueAutoplay,
             queueAutoplayStartIndex = queueAutoplayStartEntryId?.takeIf { preserveQueueAutoplay }?.let { id ->
                 (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).queueEntryId == id }
@@ -218,6 +221,7 @@ class PlaybackPersistence(
                     previous.shuffleOrder === snapshot.shuffleOrder && previous.queueTitle == snapshot.queueTitle &&
                     previous.sourceType == snapshot.sourceType && previous.playlistSource == snapshot.playlistSource &&
                     previous.similarFmSourceIds == snapshot.similarFmSourceIds &&
+                    previous.fmProviderId == snapshot.fmProviderId &&
                     previous.queueAutoplayEnabled == snapshot.queueAutoplayEnabled &&
                     previous.queueAutoplayStartIndex == snapshot.queueAutoplayStartIndex &&
                     previous.sourceContentContext == snapshot.sourceContentContext

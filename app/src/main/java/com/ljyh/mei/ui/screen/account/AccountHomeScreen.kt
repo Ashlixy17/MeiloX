@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -65,7 +66,9 @@ import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.data.model.melox.ListeningStatsSummary
 import com.ljyh.mei.source.shared.OnlineUserPlayRecord as UserPlayRecord
+import com.ljyh.mei.source.shared.OnlineUserPlayRecordPage
 import com.ljyh.mei.source.shared.SharedOnlineRepository
+import com.ljyh.mei.source.shared.lostAccountAccess
 import com.ljyh.mei.playback.queue.ListQueue
 import io.github.neoruaa.glasmio.ui.GlasmioButton
 import io.github.neoruaa.glasmio.ui.GlasmioCard
@@ -76,6 +79,7 @@ import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import com.ljyh.mei.ui.component.AccountNameWithMembership
 import com.ljyh.mei.ui.component.MeiloXProgressIndicator
+import com.ljyh.mei.ui.component.home.HomeCoverImage
 import com.ljyh.mei.ui.component.item.GroupedSongRow
 import com.ljyh.mei.ui.navigation.meiloxHeaderAction
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
@@ -92,6 +96,9 @@ import com.ljyh.mei.ui.screen.main.library.component.groupedLazyItems
 import io.github.neoruaa.glasmio.scaffold.GlasmioPullToRefreshBox
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.text.NumberFormat
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -134,8 +141,7 @@ internal fun accountDestinations(
     if ("musician" in security && (Screen.NeteaseMusician.route in featureRoutes ||
             providerId == ProviderIds.NETEASE && Screen.AccountSecurity.route in featureRoutes)) add(Screen.NeteaseMusician)
     if (Screen.AccountListeningRank.route in featureRoutes && "userPlayRecords" in stats) add(Screen.AccountListeningRank)
-    if (Screen.ListeningStats.route in featureRoutes &&
-        stats.containsAll(listOf("listeningStatsSummary", "listeningStatsReport", "listeningStatsYears"))) add(Screen.ListeningStats)
+    if (Screen.ListeningStats.route in featureRoutes && "listeningStatsReport" in stats) add(Screen.ListeningStats)
 }
 
 @HiltViewModel
@@ -204,7 +210,8 @@ class AccountHomeViewModel @Inject constructor(
                 throw error
             } catch (error: Exception) {
                 ensureActive()
-                _state.value = _state.value.copy(loading = false, summaryLoading = false, error = error.message)
+                val previous = if (error.lostAccountAccess()) AccountHomeState() else _state.value
+                _state.value = previous.copy(loading = false, summaryLoading = false, error = error.message)
             }
         }
     }
@@ -315,11 +322,18 @@ fun AccountHomeScreen(viewModel: AccountHomeViewModel = hiltViewModel()) {
                     subtitle = stringResource(R.string.account_track_count, playlist.trackCount),
                     showTopSeparator = index > 0,
                     leading = {
-                        AsyncImage(
+                        val artwork = Modifier.size(44.dp).clip(ContinuousRoundedRectangle(10.dp))
+                        if (playlist.isLikedPlaylist) HomeCoverImage(
+                            model = playlist.coverUrl,
+                            modifier = artwork,
+                            placeholder = { iconModifier ->
+                                SfIcon("heart.fill", null, iconModifier, tint = LocalGlassColors.current.accent, size = 24.dp)
+                            },
+                        ) else AsyncImage(
                             model = playlist.coverUrl,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(44.dp).clip(ContinuousRoundedRectangle(10.dp)),
+                            modifier = artwork,
                         )
                     },
                     onClick = {
@@ -462,11 +476,14 @@ private fun AccountMetric(value: Int?, label: String, modifier: Modifier = Modif
     }
 }
 
-enum class ListeningPeriod { Week, AllTime }
+enum class ListeningPeriod(val wireName: String) { Week("week"), Month("month"), AllTime("allTime") }
 
 data class ListeningRankState(
     val period: ListeningPeriod = ListeningPeriod.Week,
+    val periods: List<ListeningPeriod> = emptyList(),
     val records: List<UserPlayRecord> = emptyList(),
+    val date: String? = null,
+    val availableDates: List<String> = emptyList(),
     val totalSongsListened: Int? = null,
     val loading: Boolean = true,
     val refreshing: Boolean = false,
@@ -480,7 +497,9 @@ class ListeningRankViewModel @Inject constructor(
 ) : ViewModel() {
     private val repository = onlineRepository.screen("listening-rank", savedStateHandle["providerId"])
     val providerId: String? get() = repository.providerId
-    private val cache = mutableMapOf<Pair<String, ListeningPeriod>, List<UserPlayRecord>>()
+    private data class RankKey(val userId: String, val period: ListeningPeriod, val date: String?)
+    private val cache = mutableMapOf<RankKey, OnlineUserPlayRecordPage>()
+    private var availablePeriods: List<ListeningPeriod>? = null
     private val totalSongsCache = mutableMapOf<String, Int?>()
     private var loadJob: Job? = null
     private var currentUserId: String? = null
@@ -493,6 +512,7 @@ class ListeningRankViewModel @Inject constructor(
                     loadJob?.cancel()
                     cache.clear()
                     totalSongsCache.clear()
+                    availablePeriods = null
                     val period = _state.value.period
                     _state.value = ListeningRankState(period = period)
                     if (owner.isNotBlank()) currentUserId?.let { userId -> load(userId, period, force = true) }
@@ -500,25 +520,23 @@ class ListeningRankViewModel @Inject constructor(
         }
     }
 
-    fun load(userId: String, period: ListeningPeriod, force: Boolean = false) {
+    fun load(userId: String, period: ListeningPeriod, date: String? = null, force: Boolean = false) {
         currentUserId = userId
         loadJob?.cancel()
-        val key = userId to period
-        if (!force && cache.containsKey(key) && totalSongsCache.containsKey(userId)) {
-            _state.value = ListeningRankState(
-                period = period,
-                records = cache.getValue(key),
-                totalSongsListened = totalSongsCache[userId],
-                loading = false,
-            )
-            return
-        }
+        val key = RankKey(userId, period, date)
+        val cached = cache[key]
+        val knownDates = cache[key.copy(date = null)]?.availableDates.orEmpty()
         _state.value = ListeningRankState(
             period = period,
-            records = cache[key].orEmpty(),
+            periods = availablePeriods.orEmpty(),
+            records = cached?.records.orEmpty(),
+            date = cached?.date ?: date,
+            availableDates = knownDates,
             totalSongsListened = totalSongsCache[userId],
+            loading = force || cached == null || !totalSongsCache.containsKey(userId),
             refreshing = force,
         )
+        if (!_state.value.loading) return
         loadJob = viewModelScope.launch {
             val summary = async {
                 runCatching {
@@ -527,21 +545,38 @@ class ListeningRankViewModel @Inject constructor(
                     else null
                 }
             }
-            val records = runCatching {
-                if (!force && cache.containsKey(key)) cache.getValue(key)
-                else repository.userPlayRecords(userId, period == ListeningPeriod.AllTime)
+            val page = runCatching {
+                val periods = availablePeriods ?: repository.userPlayRecordPeriods().mapNotNull { wire ->
+                    ListeningPeriod.entries.firstOrNull { it.wireName == wire }
+                }.distinct().also { availablePeriods = it }
+                check(period in periods)
+                if (!force && cached != null) cached
+                else repository.userPlayRecordPage(userId, period.wireName, date)
             }
             val totalSongs = summary.await()
             ensureActive()
             repository.features().ensureCurrent()
             totalSongs.onSuccess { totalSongsCache[userId] = it }
-            records.onSuccess { cache[key] = it }
-            _state.value = ListeningRankState(
-                period = period,
-                records = cache[key].orEmpty(),
+            page.onSuccess { result ->
+                cache[key] = result
+                if (result.date != null) cache[key.copy(date = result.date)] = result
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                if (error is Exception && error.lostAccountAccess()) {
+                    cache.clear()
+                    totalSongsCache.clear()
+                }
+            }
+            val displayed = cache[key]
+            _state.value = _state.value.copy(
+                periods = availablePeriods.orEmpty(),
+                records = displayed?.records.orEmpty(),
+                date = displayed?.date ?: date,
+                availableDates = displayed?.availableDates ?: cache[key.copy(date = null)]?.availableDates.orEmpty(),
                 totalSongsListened = totalSongsCache[userId],
                 loading = false,
-                error = records.exceptionOrNull()?.message,
+                refreshing = false,
+                error = page.exceptionOrNull()?.let { it.message.orEmpty() },
             )
         }
     }
@@ -551,6 +586,10 @@ class ListeningRankViewModel @Inject constructor(
 @Composable
 fun ListeningRankScreen(userId: String, viewModel: ListeningRankViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsState()
+    val isNetease = viewModel.providerId == ProviderIds.NETEASE
+    val periods = state.periods.ifEmpty {
+        if (isNetease) listOf(ListeningPeriod.Week, ListeningPeriod.AllTime) else emptyList()
+    }
     val navController = LocalNavController.current
     val playerConnection = LocalPlayerConnection.current
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
@@ -575,7 +614,10 @@ fun ListeningRankScreen(userId: String, viewModel: ListeningRankViewModel = hilt
             isRefreshing = state.refreshing,
             onRefresh = {
                 val current = viewModel.state.value
-                if (!current.loading) viewModel.load(userId, current.period, force = true)
+                if (!current.loading) {
+                    val historicalDate = current.date?.takeUnless { it == current.availableDates.firstOrNull() }
+                    viewModel.load(userId, current.period, historicalDate, force = true)
+                }
             },
             modifier = Modifier.fillMaxSize(),
             indicatorPadding = PaddingValues(top = contentPadding.calculateTopPadding()),
@@ -587,20 +629,47 @@ fun ListeningRankScreen(userId: String, viewModel: ListeningRankViewModel = hilt
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 item(key = "rank-summary") {
-                    ListeningSummary(state.totalSongsListened)
+                    if (isNetease || state.totalSongsListened != null) ListeningSummary(state.totalSongsListened, isNetease) else Text(
+                        stringResource(R.string.account_listening_rank),
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
                 }
-                item(key = "rank-period") {
+                if (periods.size > 1) item(key = "rank-period") {
                     GlasmioSegmentedControl(
-                        items = listOf(
-                            ListeningPeriod.Week to stringResource(R.string.account_week),
-                            ListeningPeriod.AllTime to stringResource(R.string.account_all_time),
-                        ),
+                        items = periods.map { period -> period to stringResource(when (period) {
+                            ListeningPeriod.Week -> if (isNetease) R.string.account_week else R.string.listening_stats_week
+                            ListeningPeriod.Month -> R.string.listening_stats_month
+                            ListeningPeriod.AllTime -> R.string.account_all_time
+                        }) },
                         selected = state.period,
                         onSelected = { viewModel.load(userId, it) },
                         modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                     )
                 }
-                item(key = "rank-context") {
+                val selectedDate = state.date
+                if (selectedDate != null && selectedDate in state.availableDates) item(key = "rank-date") {
+                    val index = state.availableDates.indexOf(selectedDate)
+                    val locale = LocalConfiguration.current.locales[0]
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val previous = state.availableDates.getOrNull(index + 1)
+                        GlasmioIconButton({ previous?.let { viewModel.load(userId, state.period, it) } },
+                            enabled = previous != null && !state.loading) {
+                            SfIcon("chevron.left", stringResource(R.string.listening_stats_previous))
+                        }
+                        Text(
+                            remember(selectedDate, state.period, locale) { rankDateLabel(state.period, selectedDate, locale) },
+                            modifier = Modifier.weight(1f), textAlign = TextAlign.Center, style = IosTypography.headline,
+                        )
+                        val next = state.availableDates.getOrNull(index - 1)
+                        GlasmioIconButton({ next?.let { viewModel.load(userId, state.period, it) } },
+                            enabled = next != null && !state.loading) {
+                            SfIcon("chevron.right", stringResource(R.string.listening_stats_next))
+                        }
+                    }
+                }
+                if (ListeningPeriod.AllTime in periods && state.period != ListeningPeriod.Month) item(key = "rank-context") {
                     Text(
                         stringResource(
                             if (state.period == ListeningPeriod.Week) R.string.listening_rank_week_context
@@ -624,7 +693,7 @@ fun ListeningRankScreen(userId: String, viewModel: ListeningRankViewModel = hilt
                     state.error?.let {
                         item {
                             Text(
-                                it,
+                                it.ifBlank { stringResource(R.string.listening_stats_error) },
                                 modifier = Modifier.padding(top = 10.dp),
                                 color = MaterialTheme.colorScheme.error,
                             )
@@ -633,7 +702,7 @@ fun ListeningRankScreen(userId: String, viewModel: ListeningRankViewModel = hilt
                     if (!state.loading && state.error == null && state.records.isEmpty()) {
                         item {
                             Text(
-                                stringResource(R.string.account_no_listening_records),
+                                stringResource(if (selectedDate != null) R.string.listening_rank_period_empty else R.string.account_no_listening_records),
                                 modifier = Modifier.fillMaxWidth().padding(top = 10.dp).padding(48.dp),
                                 textAlign = TextAlign.Center,
                             )
@@ -689,8 +758,16 @@ fun ListeningRankScreen(userId: String, viewModel: ListeningRankViewModel = hilt
     }
 }
 
+private fun rankDateLabel(period: ListeningPeriod, date: String, locale: Locale): String {
+    val monthly = period == ListeningPeriod.Month
+    val start = LocalDate.parse(if (monthly) date + "01" else date, DateTimeFormatter.BASIC_ISO_DATE)
+    val skeleton = if (monthly) "yMMMM" else "yMMMd"
+    val formatter = DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale)
+    return if (monthly) start.format(formatter) else "${start.format(formatter)} – ${start.plusDays(6).format(formatter)}"
+}
+
 @Composable
-private fun ListeningSummary(totalSongsListened: Int?) {
+private fun ListeningSummary(totalSongsListened: Int?, isNetease: Boolean) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).offset( y = (-6).dp ),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -707,7 +784,7 @@ private fun ListeningSummary(totalSongsListened: Int?) {
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.Bold,
         )
-        Text(
+        if (isNetease) Text(
             stringResource(R.string.listening_account_total_context),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

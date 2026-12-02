@@ -31,6 +31,7 @@ import com.ljyh.mei.data.model.melox.AccountConnectionType
 import com.ljyh.mei.source.shared.OnlineAccountProfile as AccountProfile
 import com.ljyh.mei.source.shared.SharedOnlineRepository
 import com.ljyh.mei.source.shared.SharedOnlineSession
+import com.ljyh.mei.source.shared.lostAccountAccess
 import com.ljyh.mei.ui.component.AutomaticPagination
 import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import io.github.neoruaa.glasmio.ui.GlasmioButton
@@ -137,7 +138,9 @@ class AccountConnectionsViewModel internal constructor(
                 ensureActive()
                 if (expected != revision) return@launch
                 val message = error.message?.takeIf(String::isNotBlank) ?: error.toString()
-                _state.value = if (append) {
+                _state.value = if (error.lostAccountAccess()) {
+                    AccountConnectionsState(loading = false, error = message)
+                } else if (append) {
                     _state.value.copy(loadingMore = false, loadMoreError = message)
                 } else {
                     _state.value.copy(loading = false, error = message)

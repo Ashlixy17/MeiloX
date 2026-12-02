@@ -73,7 +73,13 @@ class PlaybackQueueManager(
     private var activeFmGeneration: Long? = null
     private var similarFmRequest: SimilarFmRequest? = null
     private var fmSource: QueueSourceSession? = null
-    private var fmProviderId: String? = null
+    private val _privateFmModesAvailable = MutableStateFlow(false)
+    val privateFmModesAvailable = _privateFmModesAvailable.asStateFlow()
+    var fmProviderId: String? = null
+        private set(value) {
+            field = value
+            _privateFmModesAvailable.value = value != null && sources.supportsPrivateFmModes(value)
+        }
     private val _privateFmMode = MutableStateFlow(PrivateFmMode.DEFAULT)
     val privateFmMode = _privateFmMode.asStateFlow()
     private val _privateFmScene = MutableStateFlow<PrivateFmScene?>(null)
@@ -118,7 +124,14 @@ class PlaybackQueueManager(
     private val _fmModeActive = MutableStateFlow(false)
     val fmModeActive = _fmModeActive.asStateFlow()
     var isFmMode = false
-        set(value) { field = value; _fmModeActive.value = value }
+        set(value) {
+            field = value
+            _fmModeActive.value = value
+            if (!value) {
+                fmSource = null
+                fmProviderId = null
+            }
+        }
     private var fetchingFmRequest: Pair<Long, Long>? = null
     private val _queueAutoplayEnabled = MutableStateFlow(false)
     val queueAutoplayEnabled = _queueAutoplayEnabled.asStateFlow()
@@ -647,6 +660,7 @@ class PlaybackQueueManager(
         if (_privateFmMode.value == mode && _privateFmScene.value == selectedScene) return
         _privateFmMode.value = mode
         _privateFmScene.value = selectedScene
+        if (isFmMode && fmProviderId != null && !privateFmModesAvailable.value) return
         fmModeRevision++
         if (!refreshActiveSession) {
             pendingModeReplacementRevision = null
@@ -664,7 +678,7 @@ class PlaybackQueueManager(
     suspend fun loadPrivateFmScenes(providerId: String? = null): List<PrivateFmScene> = withContext(Dispatchers.IO) {
         val source = if (providerId == null) fmSource ?: sources.open(fmProviderId ?: currentSourceProviderId())
             else sources.open(providerId)
-        source.scenes()
+        if (sources.supportsPrivateFmModes(source.providerId)) source.scenes() else emptyList()
     }
 
     private fun currentSourceProviderId(): String? = player.currentMediaItem?.let { item ->
@@ -748,9 +762,7 @@ class PlaybackQueueManager(
             if (ref.providerId == ProviderIds.LOCAL) return false
             val request = SimilarFmRequest.fromSongIds(listOf(ref.trackId)) ?: return false
             cancelActiveQueueBuild(clearPlaylistSource = false)
-            restoreFmMode(true, request.sourceIds, queueAutoplay = true)
-            fmSource = null
-            fmProviderId = ref.providerId
+            restoreFmMode(true, request.sourceIds, queueAutoplay = true, providerId = ref.providerId)
             scope.launch { fetchAndAppendFmRecommendations(current.mediaId) }
         } else {
             // Invalidate even a transport that finishes after a quick off/on toggle.
@@ -764,12 +776,15 @@ class PlaybackQueueManager(
         enabled: Boolean,
         similarSourceIds: List<String>? = null,
         queueAutoplay: Boolean = false,
+        providerId: String? = null,
     ) {
         similarFmRequest = similarSourceIds?.let(SimilarFmRequest::fromSongIds)
         // An invalid saved similar context must not silently request personal FM.
         isFmMode = enabled && (similarSourceIds == null || similarFmRequest != null) &&
             (!queueAutoplay || similarFmRequest != null)
-        if (!isFmMode) { similarFmRequest = null; fmSource = null; fmProviderId = null }
+        fmSource = null
+        fmProviderId = if (isFmMode) providerId ?: currentSourceProviderId() else null
+        if (!isFmMode) similarFmRequest = null
         if (isFmMode && similarFmRequest == null) {
             recentPersonalFmIds.clear()
             (0 until player.mediaItemCount).forEach {
@@ -845,17 +860,20 @@ class PlaybackQueueManager(
         activeFmGeneration = fmGeneration
         fetchingFmRequest = fetchKey
         val request = similarFmRequest
-        val mode = _privateFmMode.value
-        val scene = _privateFmScene.value
         if (request == null) _privateFmBusy.value = true
         try {
-            val owner = fmSource ?: sources.open(fmProviderId ?: currentSourceProviderId()).also { fmSource = it }
+            val owner = fmSource ?: sources.open(fmProviderId ?: currentSourceProviderId()).also {
+                if (fmGeneration != queueBuildGeneration) return
+                fmSource = it
+                fmProviderId = it.providerId
+            }
             val tracks = if (request != null) owner.radio(request.body(), similar = true) else {
                 val queuedIds = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
+                val mode = if (privateFmModesAvailable.value) _privateFmMode.value else PrivateFmMode.DEFAULT
                 owner.radio(mode.parameters((recentPersonalFmIds.toList() + queuedIds).mapNotNull { id ->
                     val ref = TrackRefCodec.decode(id)
                     if (ref == null) id else ref.takeIf { it.providerId == owner.providerId }?.trackId
-                }, scene), similar = false)
+                }, _privateFmScene.value), similar = false)
             }
             owner.ensureCurrent()
             check(tracks.isNotEmpty()) { "暂时没有新的推荐歌曲" }
@@ -919,7 +937,7 @@ class PlaybackQueueManager(
             Timber.tag(TAG).w(e, "FM Fetch Error")
         } finally {
             if (fetchingFmRequest == fetchKey) fetchingFmRequest = null
-            if (request == null && fetchKey.second == fmModeRevision) _privateFmBusy.value = false
+            if (request == null && fetchKey == (queueBuildGeneration to fmModeRevision)) _privateFmBusy.value = false
         }
     }
 

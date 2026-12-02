@@ -13,11 +13,27 @@ import javax.inject.Inject
 internal class SocialScreenSession(private val repository: SourceSocialRepository, private val scope: CoroutineScope,
     private val invalidated: () -> Unit) {
     private var binding: Deferred<SourceSocialSession>? = null
+    private var requestedProvider: String? = null
+    private var watcher: Job? = null
     fun open(providerId: String? = null) {
-        if (binding != null) return
-        binding = scope.async { repository.open(providerId).also { it.owner.guard(scope, invalidated) } }
+        if (binding != null) {
+            if (requestedProvider == providerId) return
+            binding?.cancel()
+            watcher?.cancel()
+            invalidated()
+        }
+        requestedProvider = providerId
+        binding = scope.async {
+            repository.open(providerId).also {
+                ensureActive()
+                watcher = it.owner.guard(scope, invalidated)
+            }
+        }
     }
-    suspend fun get(): SourceSocialSession { open(); return binding!!.await().also { it.owner.ensureCurrent() } }
+    suspend fun get(): SourceSocialSession {
+        if (binding == null) open()
+        return binding!!.await().also { it.owner.ensureCurrent() }
+    }
 }
 
 data class ConversationsUiState(
@@ -31,7 +47,14 @@ data class ConversationsUiState(
     val currentUserId: String = "",
 )
 data class ConversationUiState(val isLoading: Boolean = true, val userId: String? = null, val messages: List<SourcePrivateMessage> = emptyList(),
-    val isSending: Boolean = false, val error: String? = null, val providerId: String? = null, val currentUserId: String = "")
+    val isSending: Boolean = false, val error: String? = null, val providerId: String? = null, val currentUserId: String = "",
+    val draft: String = "") {
+    internal fun withOwner(source: String, account: String): ConversationUiState {
+        val sameOwner = providerId == null || providerId == source && currentUserId == account
+        val state = if (sameOwner) this else ConversationUiState(userId = userId)
+        return state.copy(providerId = source, currentUserId = account)
+    }
+}
 data class MessageContactsUiState(val isLoading: Boolean = true, val contacts: List<SourceMessageContact> = emptyList(),
     val error: String? = null, val providerId: String? = null)
 
@@ -67,6 +90,8 @@ class ConversationsViewModel @Inject constructor(repository: SourceSocialReposit
         loadJob = viewModelScope.launch {
             try {
                 val bound = session.get()
+                ensureActive()
+                _state.value = _state.value.copy(providerId = bound.providerId, currentUserId = bound.userId)
                 val page = bound.conversations(officialMessages, before)
                 ensureActive()
                 val previous = if (refresh) emptyList() else current.conversations
@@ -85,10 +110,12 @@ class ConversationsViewModel @Inject constructor(repository: SourceSocialReposit
             } catch (error: Exception) {
                 ensureActive()
                 val message = error.message?.takeIf(String::isNotBlank) ?: error.toString()
-                _state.value = if (refresh) {
-                    current.copy(isLoading = false, isLoadingMore = false, error = message, loadMoreError = null)
+                _state.value = if (error.lostAccountAccess()) {
+                    ConversationsUiState(isLoading = false, error = message)
+                } else if (refresh) {
+                    _state.value.copy(isLoading = false, isLoadingMore = false, error = message, loadMoreError = null)
                 } else {
-                    current.copy(isLoadingMore = false, loadMoreError = message)
+                    _state.value.copy(isLoadingMore = false, loadMoreError = message)
                 }
             }
         }
@@ -105,27 +132,47 @@ class ConversationViewModel @Inject constructor(repository: SourceSocialReposito
     }
     fun load(userId: String, providerId: String? = null) {
         session.open(providerId); loadJob?.cancel()
+        val previous = _state.value
+        if (previous.userId != userId) sendJob?.cancel()
+        _state.value = if (previous.userId == userId) previous.copy(isLoading = true, error = null)
+            else ConversationUiState(userId = userId)
         loadJob = viewModelScope.launch {
-            _state.value = _state.value.copy(isLoading = true, userId = userId, error = null)
             try {
-                val bound = session.get(); val messages = bound.messages(userId)
-                _state.value = _state.value.copy(isLoading = false, messages = messages, providerId = bound.providerId, currentUserId = bound.userId)
+                val bound = session.get()
+                ensureActive()
+                _state.value = _state.value.withOwner(bound.providerId, bound.userId)
+                val messages = bound.messages(userId)
+                ensureActive()
+                _state.value = _state.value.copy(isLoading = false, messages = messages)
             } catch (cancelled: CancellationException) { throw cancelled
-            } catch (error: Exception) { _state.value = _state.value.copy(isLoading = false, error = error.message) }
+            } catch (error: Exception) { ensureActive(); fail(error) }
         }
     }
-    fun send(text: String, onSent: () -> Unit) {
-        val userId = _state.value.userId ?: return
-        if (text.isBlank() || _state.value.isSending) return
+    fun updateDraft(text: String) {
+        if (_state.value.userId != null) _state.value = _state.value.copy(draft = text)
+    }
+    fun send() {
+        val current = _state.value
+        val userId = current.userId ?: return
+        if (current.draft.isBlank() || current.isSending || current.currentUserId.isBlank()) return
+        loadJob?.cancel()
+        _state.value = current.copy(isSending = true, isLoading = false, error = null)
         sendJob = viewModelScope.launch {
-            _state.value = _state.value.copy(isSending = true, error = null)
             try {
-                val bound = session.get(); bound.sendText(userId, text.trim()); onSent()
+                val bound = session.get()
+                bound.sendText(userId, current.draft.trim())
+                ensureActive()
+                if (_state.value.draft == current.draft) _state.value = _state.value.copy(draft = "")
                 val messages = bound.messages(userId)
+                ensureActive()
                 _state.value = _state.value.copy(isSending = false, messages = messages)
             } catch (cancelled: CancellationException) { throw cancelled
-            } catch (error: Exception) { _state.value = _state.value.copy(isSending = false, error = error.message) }
+            } catch (error: Exception) { ensureActive(); fail(error) }
         }
+    }
+    private fun fail(error: Exception) {
+        _state.value = if (error.lostAccountAccess()) ConversationUiState(isLoading = false, error = error.message)
+            else _state.value.copy(isLoading = false, isSending = false, error = error.message)
     }
     fun playResource(resource: SourceShareResource, onReady: (MediaItem) -> Unit) {
         viewModelScope.launch {
@@ -151,7 +198,10 @@ class MessageContactsViewModel @Inject constructor(repository: SourceSocialRepos
                 val bound = session.get(); val contacts = bound.contacts()
                 _state.value = MessageContactsUiState(isLoading = false, contacts = contacts, providerId = bound.providerId)
             } catch (cancelled: CancellationException) { throw cancelled
-            } catch (error: Exception) { _state.value = _state.value.copy(isLoading = false, error = error.message) }
+            } catch (error: Exception) {
+                _state.value = if (error.lostAccountAccess()) MessageContactsUiState(isLoading = false, error = error.message)
+                    else _state.value.copy(isLoading = false, error = error.message)
+            }
         }
     }
 }

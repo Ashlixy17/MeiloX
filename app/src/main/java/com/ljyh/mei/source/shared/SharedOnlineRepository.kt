@@ -64,7 +64,7 @@ class SharedOnlineSession internal constructor(
         try {
             return source.invoke(feature, action, parameters, allowSessionChange)
         } catch (error: SourceException) {
-            if (error.code in setOf(SourceErrorCode.AUTH_REQUIRED, SourceErrorCode.AUTH_EXPIRED)) cloudPages.invalidate(source)
+            cloudPages.onFeatureError(source, feature, error)
             throw error
         } finally {
             if (allowSessionChange) cloudPages.invalidate(source)
@@ -180,11 +180,22 @@ class SharedOnlineSession internal constructor(
         return OnlinePodcastPage(page.featureList("podcasts", 100).map(parse::podcast), page.featureBoolean("hasMore"), page.int("totalCount"), page.int("fetchedCount"))
     }
     suspend fun setPodcastSubscribed(id: String, subscribed: Boolean) = requireTrue("podcasts", "setPodcastSubscribed", params("id" to id, "subscribed" to subscribed))
-    suspend fun userPlayRecords(userId: String, allTime: Boolean): List<OnlineUserPlayRecord> {
+    suspend fun userPlayRecordPeriods(): List<String> =
+        if (features().supports("stats", "userPlayRecordPeriods")) decode(invoke("stats", "userPlayRecordPeriods")) else listOf("week", "allTime")
+    suspend fun userPlayRecordPage(userId: String, period: String, date: String? = null): OnlineUserPlayRecordPage {
+        require(userId.isNotBlank() && userId.length <= 2048 && '\u0000' !in userId)
+        require(period in setOf("week", "month", "allTime") && (date == null || isPlayRecordDate(period, date)))
+        val source = features()
         val parse = parser()
-        return invoke("stats", "userPlayRecords", params("userId" to userId, "allTime" to allTime)).featureList().map { row -> row.featureObject().let {
-            OnlineUserPlayRecord(parse.song(it.get("song") ?: invalidFeature()), it.optionalInt("playCount"), it.optionalInt("score"))
-        } }
+        if (period != "allTime" && source.supports("stats", "userPlayRecordPage")) {
+            val value = invoke("stats", "userPlayRecordPage", params("userId" to userId, "period" to period, "date" to date))
+            return parse.playRecordPage(value, period, date)
+        }
+        if (date != null || (period == "month" && !source.supports("stats", "userPlayRecordPeriods"))) {
+            throw SourceException(SourceErrorCode.UNSUPPORTED)
+        }
+        val value = invoke("stats", "userPlayRecords", params("userId" to userId, "period" to period, "allTime" to (period == "allTime")))
+        return parse.undatedPlayRecordPage(value)
     }
     suspend fun listeningStatsSummary(): ListeningStatsSummary = decode(invoke("stats", "listeningStatsSummary"))
     suspend fun listeningStatsReport(period: ListeningStatsPeriod, endTimeMs: Long? = null): ListeningStatsReport =
@@ -343,6 +354,10 @@ internal class SourceCloudPageCache(private val nowMs: () -> Long = { System.nan
     fun invalidate(source: BoundSourceFeatures) = synchronized(lock) {
         generation++
         entries.removeAll { it.instanceId == source.instanceId }
+    }
+
+    fun onFeatureError(source: BoundSourceFeatures, feature: String, error: SourceException) {
+        if (error.lostAccountAccess() && (feature == "cloud" || error.code != SourceErrorCode.PERMISSION_DENIED)) invalidate(source)
     }
 
     private suspend fun ensureIdentity(source: BoundSourceFeatures, identity: SourceFeatureSessionIdentity) {

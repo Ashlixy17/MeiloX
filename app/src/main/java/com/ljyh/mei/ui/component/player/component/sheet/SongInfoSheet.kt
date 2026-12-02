@@ -21,11 +21,13 @@ import coil3.compose.AsyncImage
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.R
 import com.ljyh.mei.data.model.MediaMetadata
+import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.ui.screen.source.SourceManagementViewModel
+import com.ljyh.mei.ui.component.item.LocalTrackAlternateVersionPicker
 import com.ljyh.mei.ui.component.sheet.rememberMeiloXSheetDismissal
 import com.ljyh.mei.utils.TimeUtils
 import com.ljyh.mei.utils.image.saveImageToGallery
@@ -50,6 +52,9 @@ fun SongInfoSheet(
     val connection = LocalPlayerConnection.current
     val resolution = connection?.currentPlaybackResolution?.collectAsState()?.value
         ?.takeIf { it.originTrackRef == metadata.trackRef }
+    val alternatePicker = LocalTrackAlternateVersionPicker.current
+    val playbackFailed = metadata.trackRef.providerId != ProviderIds.NETEASE && connection?.error?.collectAsState()?.value != null &&
+        connection?.mediaMetadata?.collectAsState()?.value?.trackRef == metadata.trackRef
     val nav = LocalNavController.current
     val scope = rememberCoroutineScope()
     val dismissal = rememberMeiloXSheetDismissal(onDismissRequest)
@@ -119,6 +124,11 @@ fun SongInfoSheet(
                             sourceViewModel.update { it.copy(disabledTrackFallbacks = if (allowed) it.disabledTrackFallbacks - key else it.disabledTrackFallbacks + key) }
                         })
                     })
+                    if (playbackFailed && alternatePicker?.supports(metadata.trackRef) == true) {
+                        GlasmioListRow(title = stringResource(R.string.track_find_alternate_version), onClick = {
+                            dismissal.requestDismiss { alternatePicker.open(metadata.trackRef, metadata.title) }
+                        })
+                    }
                     GlasmioListRow(title = "音源与歌曲匹配", onClick = {
                         dismissal.requestDismiss { Screen.SourceManagement.navigate(nav) }
                     })

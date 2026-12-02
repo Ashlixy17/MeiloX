@@ -186,11 +186,20 @@ internal fun Modifier.homeArtworkBorder(shape: Shape): Modifier = border(
     shape = shape,
 )
 
-/** Keeps the cover's geometry and neutral placeholder stable during loading and failures. */
+/** Keeps the cover's geometry and placeholder stable during loading and failures. */
 @Composable
 internal fun HomeCoverImage(
     model: Any?,
     modifier: Modifier = Modifier,
+    placeholder: @Composable (Modifier) -> Unit = { iconModifier ->
+        SfIcon(
+            symbol = SfSymbol.MusicNote,
+            contentDescription = null,
+            modifier = iconModifier,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            size = 32.dp,
+        )
+    },
     onLoading: ((AsyncImagePainter.State.Loading) -> Unit)? = null,
     onSuccess: ((AsyncImagePainter.State.Success) -> Unit)? = null,
     onError: ((AsyncImagePainter.State.Error) -> Unit)? = null,
@@ -202,13 +211,7 @@ internal fun HomeCoverImage(
     ) {
         // Toggle placeholder visibility in draw phase so cached artwork loads never recompose
         // or detach/attach SfIcon mid-scroll.
-        SfIcon(
-            symbol = SfSymbol.MusicNote,
-            contentDescription = null,
-            modifier = Modifier.drawWithContent { if (!hasImage) drawContent() },
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-            size = 32.dp,
-        )
+        placeholder(Modifier.drawWithContent { if (!hasImage) drawContent() })
         AsyncImage(
             model = model,
             contentDescription = null,

@@ -13,6 +13,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 
 internal fun invalidFeature(): Nothing = throw SourceException(SourceErrorCode.INVALID_RESPONSE)
+internal fun Exception.lostAccountAccess(): Boolean = this is SourceException && when (code) {
+    SourceErrorCode.AUTH_REQUIRED, SourceErrorCode.AUTH_EXPIRED, SourceErrorCode.PERMISSION_DENIED -> true
+    else -> false
+}
 internal fun JsonElement.featureObject(): JsonObject = takeIf { isJsonObject }?.asJsonObject ?: invalidFeature()
 internal fun JsonObject.featureText(key: String, optional: Boolean = false, maximum: Int = 2048): String? {
     val value = get(key)?.takeUnless { it.isJsonNull } ?: return if (optional) null else invalidFeature()

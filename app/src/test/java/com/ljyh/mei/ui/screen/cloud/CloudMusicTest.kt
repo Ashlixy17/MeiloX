@@ -136,6 +136,30 @@ class CloudMusicTest {
     }
 
     @Test
+    fun rejectedCloudAccessClearsRowsOnRefreshAndAppendWhileNetworkErrorsKeepThem() = runTest(dispatcher) {
+        for (append in listOf(false, true)) {
+            var failure: SourceErrorCode? = null
+            val model = viewModel {
+                failure?.let { throw SourceException(it) }
+                page(listOf(song(1)), true, 1)
+            }
+            runCurrent()
+            failure = SourceErrorCode.NETWORK
+            if (append) model.loadMore() else model.refresh()
+            runCurrent()
+            assertEquals(listOf("1"), model.state.value.page!!.songs.map(CloudSong::id))
+            val denial = if (append) SourceErrorCode.PERMISSION_DENIED else SourceErrorCode.AUTH_EXPIRED
+            failure = denial
+            if (append) model.loadMore() else model.refresh()
+            runCurrent()
+            assertNull(model.state.value.page)
+            assertFalse(model.state.value.isLoadingMore)
+            assertNull(model.state.value.loadMoreError)
+            assertEquals(denial.name, model.state.value.error)
+        }
+    }
+
+    @Test
     fun refreshingKeepsActiveUploadProgressAndDeletionAndRejectsDuplicateActions() = runTest(dispatcher) {
         lateinit var deletion: Continuation<Unit>
         lateinit var upload: Continuation<Unit>
@@ -273,7 +297,10 @@ class CloudMusicTest {
         @Suppress("UNCHECKED_CAST")
         (cache.get(first, 30)!!.songs as MutableList<CloudSong>).clear()
         assertEquals(30, cache.get(bind(), 30)!!.songs.size)
-        cache.invalidate(first)
+        cache.onFeatureError(first, "cloud", SourceException(SourceErrorCode.NETWORK))
+        cache.onFeatureError(first, "account", SourceException(SourceErrorCode.PERMISSION_DENIED))
+        assertNotNull(cache.get(first, 30))
+        cache.onFeatureError(first, "cloud", SourceException(SourceErrorCode.PERMISSION_DENIED))
         cache.put(first, ticket, 30, data)
         assertNull(cache.get(bind(), 30))
         cache.put(first, cache.ticket(first), 30, data)

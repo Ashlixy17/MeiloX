@@ -161,7 +161,8 @@ fun BottomSheetPlayer(
     }
     val roamingMode by playerConnection.privateFmMode.collectAsStateWithLifecycle()
     val roamingScene by playerConnection.privateFmScene.collectAsStateWithLifecycle()
-    val roamingModeLabel = if (stateContainer.isFMMode.value &&
+    val supportsFmModes by playerConnection.service.queueManager.privateFmModesAvailable.collectAsStateWithLifecycle()
+    val roamingModeLabel = if (supportsFmModes && stateContainer.isFMMode.value &&
         playerConnection.service.queueManager.similarFmSourceIds == null
     ) {
         when (roamingMode) {

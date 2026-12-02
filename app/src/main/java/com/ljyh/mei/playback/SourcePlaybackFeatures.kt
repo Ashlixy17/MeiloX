@@ -28,6 +28,7 @@ interface QueueSourceActions {
     suspend fun open(providerId: String? = null): QueueSourceSession
     suspend fun tracks(refs: List<TrackRef>): List<Track>
     fun canBatchTracks(providerId: String): Boolean = false
+    fun supportsPrivateFmModes(providerId: String): Boolean = false
 }
 interface QueueSourceSession {
     val providerId: String
@@ -55,6 +56,10 @@ class SourcePlaybackFeatures @Inject constructor(
             history, officialShufflePolicies)
     }
     override suspend fun tracks(refs: List<TrackRef>): List<Track> = router.getTracks(refs)
+    override fun supportsPrivateFmModes(providerId: String): Boolean {
+        val provider = router.registry.provider(providerId) as? SourceFeatureCapability ?: return false
+        return "privateFmModes" in provider.features["discovery"].orEmpty()
+    }
     override fun canBatchTracks(providerId: String): Boolean = router.registry.provider(providerId)?.let {
         it.status == SourceStatus.READY && (it as? BatchCatalogCapability)?.supportsBatchTrackRequests == true
     } == true

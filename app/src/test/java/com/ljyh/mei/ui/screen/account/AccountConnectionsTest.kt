@@ -2,6 +2,8 @@ package com.ljyh.mei.ui.screen.account
 
 import com.ljyh.mei.source.shared.OnlineAccountConnectionPage as AccountConnectionPage
 import com.ljyh.mei.data.model.melox.AccountConnectionType
+import com.ljyh.mei.source.api.SourceErrorCode
+import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.shared.OnlineAccountProfile as AccountProfile
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
@@ -126,6 +128,21 @@ class AccountConnectionsTest {
         runCurrent()
         assertEquals(listOf("1"), viewModel.state.value.page!!.users.map(AccountProfile::id))
         assertNull(viewModel.state.value.error)
+    }
+
+    @Test
+    fun revokedAccessClearsPreviouslyLoadedConnections() = runTest(dispatcher) {
+        val viewModel = AccountConnectionsViewModel { _, _, offset ->
+            if (offset > 0) throw SourceException(SourceErrorCode.PERMISSION_DENIED)
+            page(listOf(1), more = true, nextOffset = 1)
+        }
+        viewModel.load("enc:owner", AccountConnectionType.Followers)
+        runCurrent()
+        assertNotNull(viewModel.state.value.page)
+        viewModel.loadMore()
+        runCurrent()
+        assertNull(viewModel.state.value.page)
+        assertNotNull(viewModel.state.value.error)
     }
 
     @Test

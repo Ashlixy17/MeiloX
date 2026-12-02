@@ -131,7 +131,7 @@ internal object MusicWidgets {
         }
     }
 
-    fun publish(context: Context, player: Player, radioMode: PrivateFmMode?) {
+    fun publish(context: Context, player: Player, radioMode: PrivateFmMode?, supportsRadioModes: Boolean = true) {
         prepare(context)
         if (families.none { it.readsPlayback }) return
         val item = player.currentMediaItem
@@ -154,6 +154,7 @@ internal object MusicWidgets {
             repeatMode = player.repeatMode,
             shuffle = player.shuffleModeEnabled,
             radioMode = radioMode,
+            supportsRadioModes = supportsRadioModes,
         )
         if (playback != next) {
             playback = next

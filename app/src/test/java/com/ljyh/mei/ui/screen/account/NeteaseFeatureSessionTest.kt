@@ -8,6 +8,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NeteaseFeatureSessionTest {
+    @Test fun likedPlaylistArtworkUsesTheSourceMarkerIndependentlyOfTheTitle() {
+        val parser = SourceOnlineParser("fixture-source", ProviderInstanceId("installed:fixture"))
+        val row = JsonParser.parseString("""{"id":"p","name":"Favorites","trackCount":3}""").asJsonObject
+        assertFalse(parser.playlist(row).isLikedPlaylist)
+        row.addProperty("isLikedPlaylist", true)
+        row.addProperty("name", "Renamed")
+        assertTrue(parser.playlist(row).isLikedPlaylist)
+        row.addProperty("coverUrl", "https://example.org/cover.jpg")
+        assertEquals("https://example.org/cover.jpg", parser.playlist(row).coverUrl)
+    }
+
     @Test fun accountProfileAndDetailReadTheSameMembership() {
         val parser = SourceOnlineParser("fixture-source", ProviderInstanceId("installed:fixture"))
         val profile = JsonParser.parseString("""{"id":"1","nickname":"User","membership":{"label":"VIP"}}""")

@@ -111,7 +111,7 @@ fun ConversationsScreen(
     val navController = LocalNavController.current
     val currentUser = state.currentUserId
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
-    LifecycleResumeEffect(officialMessages) {
+    LifecycleResumeEffect(officialMessages, providerId) {
         viewModel.load(officialMessages, providerId)
         onPauseOrDispose {}
     }
@@ -122,8 +122,9 @@ fun ConversationsScreen(
         bottomPadding = insets.calculateBottomPadding(),
         verticalArrangement = Arrangement.spacedBy(0.dp),
         actions = {
-            val composeAction = if (!officialMessages) listOf(meiloxHeaderAction(
-                "compose", stringResource(R.string.message_start), { Screen.MessageContacts.navigate(navController) { state.providerId?.let { addQuery("providerId", Uri.encode(it)) } } },
+            val owner = state.providerId
+            val composeAction = if (!officialMessages && owner != null) listOf(meiloxHeaderAction(
+                "compose", stringResource(R.string.message_start), { Screen.MessageContacts.navigate(navController) { addQuery("providerId", Uri.encode(owner)) } },
             ) { SfIcon("person.crop.circle.badge.plus", null) }) else emptyList()
             composeAction + meiloxHeaderAction("refresh", stringResource(R.string.refresh), viewModel::refresh) {
                 SfIcon(SfSymbol.ArrowClockwise, null)
@@ -421,7 +422,7 @@ fun ConversationScreen(userId: String, viewModel: ConversationViewModel = hiltVi
     val copyContentLabel = stringResource(R.string.message_copy_content)
     val currentUser = state.currentUserId
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
-    var draft by remember { mutableStateOf("") }
+    val draft = state.draft.takeIf { state.userId == userId }.orEmpty()
     val defaultComposerHeight = LocalGlassDimensions.current.controlHeight
     var composerHeight by remember(defaultComposerHeight) { mutableStateOf(defaultComposerHeight) }
     val density = LocalDensity.current
@@ -436,7 +437,7 @@ fun ConversationScreen(userId: String, viewModel: ConversationViewModel = hiltVi
         }
     }
     LaunchedEffect(userId, providerId) { viewModel.load(userId, providerId) }
-    val send = { viewModel.send(draft) { draft = "" } }
+    val send = viewModel::send
     val participantName = remember(state.messages, currentUser) {
         state.messages.asSequence()
             .mapNotNull { message ->
@@ -569,7 +570,7 @@ fun ConversationScreen(userId: String, viewModel: ConversationViewModel = hiltVi
             ) {
                 BasicTextField(
                     value = draft,
-                    onValueChange = { draft = it },
+                    onValueChange = viewModel::updateDraft,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
@@ -588,7 +589,7 @@ fun ConversationScreen(userId: String, viewModel: ConversationViewModel = hiltVi
             }
             GlasmioButton(
                 onClick = send,
-                enabled = draft.isNotBlank() && !state.isSending,
+                enabled = draft.isNotBlank() && currentUser.isNotBlank() && !state.isSending,
                 emphasis = GlassEmphasis.Prominent,
                 style = GlassSurfaceStyle.Navigation,
                 backdrop = composerBackdrop,

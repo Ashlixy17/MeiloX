@@ -34,13 +34,14 @@ import androidx.lifecycle.viewModelScope
 import coil3.compose.AsyncImage
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.R
-import com.ljyh.mei.data.model.MediaMetadata
+import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.shared.OnlineCloudPage as CloudMusicPage
 import com.ljyh.mei.source.shared.OnlineCloudSong as CloudSong
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.source.shared.SharedOnlineRepository
 import com.ljyh.mei.source.shared.SharedOnlineSession
+import com.ljyh.mei.source.shared.lostAccountAccess
 import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.ui.component.AutomaticPagination
 import com.ljyh.mei.ui.component.MeiloXProgressIndicator
@@ -56,6 +57,7 @@ import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.screen.main.library.component.groupedLazyItems
+import com.ljyh.mei.ui.screen.main.library.component.EmptyState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -76,7 +78,12 @@ data class CloudMusicUiState(
     val error: String? = null,
     val isLoadingMore: Boolean = false,
     val loadMoreError: String? = null,
-)
+    val canUpload: Boolean = false,
+    val canDelete: Boolean = false,
+    val providerId: String? = null,
+) {
+    val isNetease: Boolean get() = providerId == ProviderIds.NETEASE
+}
 
 @HiltViewModel
 class CloudMusicViewModel internal constructor(
@@ -102,6 +109,12 @@ class CloudMusicViewModel internal constructor(
                 readRevision++; uploadRevision++
                 readJob?.cancel()
                 _state.value = CloudMusicUiState(isLoading = false)
+            } else {
+                val features = repository.features()
+                synchronized(lock) {
+                    _state.value = _state.value.copy(providerId = features.providerId, canUpload = features.supports("cloud", "uploadCloudSong"),
+                        canDelete = features.supports("cloud", "deleteCloudSong"))
+                }
             }
         } }
     }
@@ -166,8 +179,11 @@ class CloudMusicViewModel internal constructor(
         } catch (error: Exception) {
             publishRead(expected) { current ->
                 val message = error.message?.takeIf(String::isNotBlank) ?: error.toString()
-                if (append) current.copy(isLoadingMore = false, loadMoreError = message)
-                else current.copy(isLoading = false, error = message)
+                when {
+                    error.lostAccountAccess() -> current.copy(page = null, isLoading = false, isLoadingMore = false, loadMoreError = null, error = message)
+                    append -> current.copy(isLoadingMore = false, loadMoreError = message)
+                    else -> current.copy(isLoading = false, error = message)
+                }
             }
         } finally {
             synchronized(lock) {
@@ -265,7 +281,7 @@ fun CloudMusicScreen(
 
     MeiloXPinnedListPage(
         title = cloudTitle,
-        subtitle = state.page?.let { page ->
+        subtitle = state.page?.takeIf { state.isNetease || it.maxSize > 0 }?.let { page ->
             stringResource(R.string.cloud_music_quota, formatBytes(page.usedSize), formatBytes(page.maxSize))
         },
         bottomPadding = bottom,
@@ -273,12 +289,12 @@ fun CloudMusicScreen(
         onNavigateBack = if (isNavigationTab) null else ({ navController.navigateUp() }),
         actions = {
             listOfNotNull(
-                meiloxHeaderAction(
+                if (state.canUpload) meiloxHeaderAction(
                     key = "cloud.upload",
                     contentDescription = stringResource(R.string.cloud_upload),
                     onClick = { viewModel.upload() },
                     enabled = !state.isUploading,
-                ) { SfIcon("arrow.up.circle.fill", null, size = 18.dp) },
+                ) { SfIcon("arrow.up.circle.fill", null, size = 18.dp) } else null,
                 meiloxHeaderAction(
                     key = "cloud.refresh",
                     contentDescription = stringResource(R.string.refresh),
@@ -340,6 +356,9 @@ fun CloudMusicScreen(
             }
             hasPreviousContent = true
         }
+        if (state.providerId != null && !state.isNetease && songs.isEmpty() && !state.isLoading && state.error == null && state.page?.hasMore == false) {
+            item { EmptyState(stringResource(R.string.cloud_music_empty), SfSymbol.Cloud) }
+        }
         if (songs.isNotEmpty()) {
             groupedLazyItems(
                 items = songs,
@@ -354,6 +373,7 @@ fun CloudMusicScreen(
                         .filter(String::isNotBlank)
                         .joinToString(" · "),
                     showTopSeparator = index > 0,
+                    detail = if (song.trackId == null) stringResource(R.string.playlist_order_unavailable) else null,
                     leading = {
                         AsyncImage(
                             model = song.coverUrl,
@@ -362,20 +382,16 @@ fun CloudMusicScreen(
                             modifier = Modifier.size(44.dp).clip(ContinuousRoundedRectangle(10.dp)),
                         )
                     },
-                    trailing = {
+                    trailing = if (state.canDelete) ({
                         GlasmioButton(
                             onClick = { viewModel.delete(song) },
                             enabled = song.id !in state.deletingIds,
                             emphasis = GlassEmphasis.Regular,
                         ) { Text(stringResource(R.string.delete)) }
-                    },
-                    onClick = {
-                        val queue = songs.map { item ->
-                            val mediaItem = item.asMediaMetadata().toMediaItem()
-                            mediaItem.mediaId to mediaItem
-                        }
-                        playerConnection?.playQueue(ListQueue("cloud", cloudTitle, queue, index))
-                    },
+                    }) else null,
+                    onClick = if (song.trackId == null) null else ({
+                        cloudPlaybackQueue("cloud", cloudTitle, songs, song.id)?.let { playerConnection?.playQueue(it) }
+                    }),
                 )
             }
         }
@@ -429,7 +445,15 @@ internal fun CloudMusicUiState.withCloudPage(incoming: CloudMusicPage): CloudMus
     )
 }
 
-private fun CloudSong.asMediaMetadata() = track.toMediaMetadata()
+internal fun cloudPlaybackQueue(id: String, title: String, songs: List<CloudSong>, selectedId: String): ListQueue? {
+    val playable = songs.filter { it.trackId != null }
+    val index = playable.indexOfFirst { it.id == selectedId }
+    if (index < 0) return null
+    val items = playable.mapNotNull { song ->
+        song.track?.toMediaMetadata()?.toMediaItem()?.let { it.mediaId to it }
+    }
+    return ListQueue(id, title, items, index)
+}
 
 private fun formatBytes(value: Long): String = when {
     value >= 1_073_741_824 -> "%.1f GB".format(value / 1_073_741_824.0)

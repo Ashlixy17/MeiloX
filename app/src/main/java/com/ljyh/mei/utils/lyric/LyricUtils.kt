@@ -132,6 +132,9 @@ fun mergeLyrics(sources: List<LyricSourceData>, isPureMusic: Boolean = false): L
         // 有些情况下 QQ 有逐字但没有 trans（视为非完整逐字），上面判断要求 trans 存在
     }
 
+    val provider = sources.filterIsInstance<LyricSourceData.Provider>().firstOrNull()?.lyric?.toProviderLyricData()
+    if (provider?.isVerbatim == true) return provider
+
     // ===== 没有任何逐字歌词，按源优先回退 =====
     // 1) NetEase 非逐字（LRC）
     if (neteaseSource != null) {
@@ -163,10 +166,7 @@ fun mergeLyrics(sources: List<LyricSourceData>, isPureMusic: Boolean = false): L
         }
     }
 
-    sources.filterIsInstance<LyricSourceData.Provider>().firstOrNull()?.lyric?.let { lyric ->
-        val parsed = LRCParser.parse(lyric.text, lyric.translation)
-        if (parsed.lines.isNotEmpty()) return LyricData(source = LyricSource.Provider, lyricLine = parsed)
-    }
+    if (provider?.source == LyricSource.Provider) return provider
 
     // 都没有，返回默认
     Timber.tag("LyricUtils").d("no lyric")

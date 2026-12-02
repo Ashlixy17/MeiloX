@@ -75,6 +75,34 @@ class SimilarFmPlaybackTest {
     }
 
     @Test(timeout = 10_000)
+    fun singleModeRadioIgnoresSavedScenesAndKeepsTheRestoredOwnerDuringRefills() = runTest(dispatcher) {
+        val oldSource = TrackRefCodec.encode(TrackRef(ProviderIds.NETEASE, "44"))
+        val qqTrack = TrackRefCodec.encode(TrackRef("qqmusic", "opaque-mid"))
+        fixture.items.clear()
+        fixture.items.addAll(listOf(item(oldSource), item(qqTrack)))
+        fixture.manager.setPrivateFmMode(PrivateFmMode.SCENE, PrivateFmScene("FOCUS", "Focus"), refreshActiveSession = false)
+        fixture.manager.restoreFmMode(true, providerId = "qqmusic")
+
+        fixture.scope.launch { fixture.manager.fetchAndAppendFmRecommendations() }
+        runCurrent()
+        assertFalse(fixture.manager.privateFmModesAvailable.value)
+        assertEquals(listOf("qqmusic"), fixture.openedProviders)
+        assertEquals(mapOf("mode" to "default", "recentTrackIds" to "[\"opaque-mid\"]"), fixture.requests.single().body)
+        fixture.manager.setPrivateFmMode(PrivateFmMode.EXPLORE)
+        fixture.requests.single().response.complete(radio(101))
+        runCurrent()
+        assertEquals(1, fixture.requests.size)
+        assertEquals(listOf(oldSource, qqTrack, "101"), fixture.ids())
+
+        fixture.manager.startFmModeById(null, providerId = ProviderIds.NETEASE)
+        runCurrent()
+        assertTrue(fixture.manager.privateFmModesAvailable.value)
+        assertEquals("explore", fixture.requests.last().body["mode"])
+        fixture.requests.last().response.complete(radio(102))
+        runCurrent()
+    }
+
+    @Test(timeout = 10_000)
     fun personalModeSwitchReplacesAndStartsTheNewQueueAsSoonAsTheResponseArrives() = runTest(dispatcher) {
         fixture.manager.startFmModeById(null)
         runCurrent()
@@ -447,6 +475,7 @@ class SimilarFmPlaybackTest {
         } as Player
         val openedProviders = mutableListOf<String?>()
         private val sources = object : QueueSourceActions {
+            override fun supportsPrivateFmModes(providerId: String) = providerId == ProviderIds.NETEASE
             override suspend fun open(providerId: String?): QueueSourceSession {
                 openedProviders += providerId
                 val selected = providerId ?: ProviderIds.NETEASE

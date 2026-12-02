@@ -84,6 +84,7 @@ internal fun observeWidgetListeningCalendar(context: Context): Flow<WidgetListen
                             dependencies.onlineRepository().screen("widget-listening", provider.id)
                                 .listeningStatsReport(ListeningStatsPeriod.Month)
                                 .let { report ->
+                                    if (report.partialPeriod) return@let null
                                     val month = YearMonth.from(date)
                                     WidgetListeningCalendar(
                                         date = date,

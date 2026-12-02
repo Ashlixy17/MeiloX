@@ -13,6 +13,7 @@ import android.graphics.Shader
 import android.os.SystemClock
 import android.util.LruCache
 import android.util.SizeF
+import android.view.View
 import android.widget.RemoteViews
 import androidx.core.os.BundleCompat
 import androidx.media3.common.Player
@@ -145,8 +146,11 @@ internal class MusicWidgetRenderer(
                 else -> emptyList()
             }
         }
-        val playback = content.playback.takeIf {
-            family.readsPlayback && (family !in radioFamilies || it.radioMode != null)
+        val playback = when {
+            !family.readsPlayback -> null
+            family in radioFamilies && content.playback.radioMode == null ->
+                WidgetPlayback(null, supportsRadioModes = content.playback.supportsRadioModes)
+            else -> content.playback
         }
         val urls = (tracks.map(WidgetTrack::artwork) + listOfNotNull(playback?.track?.artwork))
             .filter(String::isNotBlank)
@@ -406,6 +410,8 @@ internal class MusicWidgetRenderer(
             else -> R.string.private_fm_familiar_mode
         }
         setTextViewText(R.id.widget_subtitle, text(mode))
+        val modeVisibility = if (frame.playback?.supportsRadioModes == false) View.GONE else View.VISIBLE
+        setViewVisibility(R.id.widget_subtitle, modeVisibility)
         bindOutlinedCover(R.id.widget_artwork, frame.covers[track?.artwork], 0)
         playButton(track, frame.playback?.playing == true, R.drawable.widget_ncm_radio_play, R.drawable.widget_ncm_radio_pause, start)
         likeButton(track, frame.liked, R.drawable.widget_ncm_radio_like, R.drawable.widget_ncm_radio_liked)
@@ -414,6 +420,7 @@ internal class MusicWidgetRenderer(
         }
         setCover(R.id.widget_radio_background, background, 0)
         for ((view, scene) in radioSlots) {
+            setViewVisibility(view, modeVisibility)
             setOnClickPendingIntent(
                 view, MusicWidgets.transport(context, MusicWidgets.ACTION_START_FM, radioMode = PrivateFmMode.SCENE.name, radioScene = scene),
             )

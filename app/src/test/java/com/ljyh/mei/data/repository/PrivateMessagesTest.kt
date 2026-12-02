@@ -1,12 +1,23 @@
 package com.ljyh.mei.data.repository
 
 import com.google.gson.JsonParser
+import com.ljyh.mei.ui.screen.social.ConversationUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PrivateMessagesTest {
+    @Test
+    fun draftSurvivesInitialBindingAndIsClearedForAnotherOwner() {
+        val composing = ConversationUiState(userId = "recipient", draft = "A pending message")
+        val netease = composing.withOwner("netease", "listener")
+        assertEquals(composing.draft, netease.draft)
+        assertEquals(composing.draft, netease.withOwner("netease", "listener").draft)
+        assertEquals("", netease.withOwner("netease", "another-listener").draft)
+        assertEquals("", netease.withOwner("qqmusic", "listener").draft)
+    }
+
     @Test
     fun sharedMessagesPreserveOpaqueIdentifiersAndOwnedResources() {
         val source = "plugin.messages"

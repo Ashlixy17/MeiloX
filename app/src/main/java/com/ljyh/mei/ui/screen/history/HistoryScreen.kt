@@ -85,7 +85,7 @@ fun HistoryScreen(
 
             historyList.isEmpty() -> item {
                 Box(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                    EmptyHistoryState(state.error)
+                    EmptyHistoryState(state)
                 }
             }
 
@@ -128,7 +128,7 @@ fun HistoryScreen(
 }
 
 @Composable
-private fun EmptyHistoryState(error: String?) {
+private fun EmptyHistoryState(state: HistoryUiState) {
     val colors = LocalGlassColors.current
     GlasmioCard(Modifier.fillMaxWidth().padding(top = 42.dp)) {
         Column(
@@ -138,14 +138,14 @@ private fun EmptyHistoryState(error: String?) {
         ) {
             SfIcon(SfSymbol.Clock, null, size = 48.dp, tint = colors.tertiaryContent)
             androidx.compose.material3.Text(
-                text = error?.let { stringResource(R.string.load_failed_message, it) }
+                text = state.error?.let { stringResource(R.string.load_failed_message, it) }
                     ?: stringResource(R.string.no_listening_history),
                 style = IosTypography.headline,
                 color = colors.content,
             )
-            if (error == null) {
+            if (state.error == null) {
                 androidx.compose.material3.Text(
-                    text = stringResource(R.string.no_listening_history_description),
+                    text = stringResource(state.emptyDescriptionRes),
                     style = IosTypography.subheadline,
                     color = colors.secondaryContent,
                 )

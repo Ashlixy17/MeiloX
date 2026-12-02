@@ -79,7 +79,7 @@ import com.ljyh.mei.ui.screen.comment.component.CommentItem
 import com.ljyh.mei.ui.screen.comment.component.CommentSortAction
 
 @Composable
-fun CommentScreen(songId: String, viewModel: CommentViewModel = hiltViewModel()) {
+internal fun CommentScreen(target: CommentTarget, viewModel: CommentViewModel = hiltViewModel()) {
     val navController = LocalNavController.current
     val resources = LocalResources.current
     val density = LocalDensity.current
@@ -95,7 +95,7 @@ fun CommentScreen(songId: String, viewModel: CommentViewModel = hiltViewModel())
     val expandedCommentId by viewModel.expandedCommentId.collectAsState()
     val floorComments by viewModel.floorComments.collectAsState()
     val pagingItems = viewModel.pagingData.collectAsLazyPagingItems()
-    val listState = key(songId, sortType) { rememberLazyListState() }
+    val listState = key(target, sortType) { rememberLazyListState() }
     val focusRequester = remember { FocusRequester() }
     val snackbar = remember { SnackbarHostState() }
     val backdrop = rememberLayerBackdrop()
@@ -113,7 +113,7 @@ fun CommentScreen(songId: String, viewModel: CommentViewModel = hiltViewModel())
             else (listState.firstVisibleItemScrollOffset / blurDistancePx).coerceIn(0f, 1f)
         }
     }
-    LaunchedEffect(songId) { viewModel.openContext(songId) }
+    LaunchedEffect(target) { viewModel.openContext(target) }
     LaunchedEffect(viewModel, resources) {
         viewModel.events.collect { event ->
             when (event) {
@@ -135,7 +135,14 @@ fun CommentScreen(songId: String, viewModel: CommentViewModel = hiltViewModel())
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     val keyboardBottom = with(density) { WindowInsets.ime.getBottom(this).toDp() }
     val bottomPadding = maxOf(insets.calculateBottomPadding(), keyboardBottom)
-    val signIn = { Screen.NeteaseLogin.navigate(navController) { providerId?.let { addQuery("providerId", it) } } }
+    val signIn: () -> Unit = {
+        val source = providerId
+        if (source == com.ljyh.mei.source.api.ProviderIds.NETEASE) {
+            Screen.NeteaseLogin.navigate(navController) { addQuery("providerId", android.net.Uri.encode(source)) }
+        } else if (source != null) {
+            Screen.SourceAccount.navigate(navController) { addPath(android.net.Uri.encode(source)) }
+        }
+    }
 
     val sortAction = CommentSortAction(sortType, viewModel::setSortType)
     Box(Modifier.fillMaxSize()) {

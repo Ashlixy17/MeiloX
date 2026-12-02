@@ -92,6 +92,7 @@ private val ListeningStatsZone = ZoneId.of("Asia/Shanghai")
 @Composable
 fun ListeningStatsScreen(viewModel: ListeningStatsViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsState()
+    val isNetease = viewModel.isNetease
     val navController = LocalNavController.current
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     val colors = LocalGlassColors.current
@@ -118,10 +119,10 @@ fun ListeningStatsScreen(viewModel: ListeningStatsViewModel = hiltViewModel()) {
     ) {
         item {
             GlasmioSegmentedControl(
-                items = listOf(
+                items = listOfNotNull(
                     ListeningStatsPeriod.Week to stringResource(R.string.listening_stats_week),
                     ListeningStatsPeriod.Month to stringResource(R.string.listening_stats_month),
-                    ListeningStatsPeriod.Year to stringResource(R.string.listening_stats_year),
+                    (ListeningStatsPeriod.Year to stringResource(R.string.listening_stats_year)).takeIf { state.hasYears },
                 ),
                 selected = state.period,
                 onSelected = viewModel::selectPeriod,
@@ -175,13 +176,13 @@ fun ListeningStatsScreen(viewModel: ListeningStatsViewModel = hiltViewModel()) {
                 }
             }
             state.report != null -> item {
-                ListeningReportCard(checkNotNull(state.report))
+                ListeningReportCard(checkNotNull(state.report), isNetease)
             }
             state.period == ListeningStatsPeriod.Year && state.years.isNotEmpty() -> {
                 state.years.forEach { year -> item(key = "listening-year:${year.year}") { ListeningYearCard(year) } }
             }
             state.error == null -> item {
-                ListeningEmptyCard(state.period == ListeningStatsPeriod.Year)
+                ListeningEmptyCard(state.period == ListeningStatsPeriod.Year, isNetease)
             }
         }
         state.error?.let {
@@ -214,7 +215,7 @@ fun ListeningStatsScreen(viewModel: ListeningStatsViewModel = hiltViewModel()) {
         }
         item {
             Text(
-                stringResource(R.string.listening_stats_source),
+                stringResource(if (isNetease) R.string.listening_stats_source else R.string.listening_stats_source_generic),
                 color = colors.secondaryContent,
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -226,13 +227,13 @@ fun ListeningStatsScreen(viewModel: ListeningStatsViewModel = hiltViewModel()) {
         visible = showInfo,
         onDismissRequest = { showInfo = false },
         title = stringResource(R.string.listening_stats_info_title),
-        message = stringResource(R.string.listening_stats_info_message),
+        message = stringResource(if (isNetease) R.string.listening_stats_info_message else R.string.listening_stats_info_message_generic),
         buttons = listOf(GlasmioAlertButtonSpec(stringResource(R.string.done), { showInfo = false }, GlasmioAlertButtonRole.Cancel)),
     )
 }
 
 @Composable
-private fun ListeningReportCard(report: ListeningStatsReport) {
+private fun ListeningReportCard(report: ListeningStatsReport, isNetease: Boolean) {
     val colors = LocalGlassColors.current
     var showDays by rememberSaveable(report.period, report.startTimeMs, report.endTimeMs) { mutableStateOf(false) }
     GlasmioCard(Modifier.fillMaxWidth()) {
@@ -240,7 +241,7 @@ private fun ListeningReportCard(report: ListeningStatsReport) {
             Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(stringResource(R.string.listening_stats_duration), color = colors.secondaryContent,
                     style = MaterialTheme.typography.bodyMedium)
-                Text(listeningDuration(report.totalMinutes), fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
+                Text(listeningDuration(report.totalMinutes, hasSeconds = !isNetease && report.listenedDays > 0), fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
                 Text(stringResource(R.string.listening_stats_days, report.listenedDays), color = colors.secondaryContent,
                     style = MaterialTheme.typography.bodyMedium)
             }
@@ -446,14 +447,18 @@ private fun ListeningYearCard(year: ListeningStatsYear) {
 }
 
 @Composable
-private fun ListeningEmptyCard(year: Boolean) {
+private fun ListeningEmptyCard(year: Boolean, isNetease: Boolean) {
     val colors = LocalGlassColors.current
     GlasmioCard(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SfIcon("headphones", null, size = 38.dp, tint = colors.secondaryContent)
             Text(stringResource(if (year) R.string.listening_stats_year_empty else R.string.listening_stats_empty), fontWeight = FontWeight.SemiBold)
-            Text(stringResource(if (year) R.string.listening_stats_year_empty_message else R.string.listening_stats_empty_message),
+            Text(stringResource(when {
+                !year -> R.string.listening_stats_empty_message
+                isNetease -> R.string.listening_stats_year_empty_message
+                else -> R.string.listening_stats_year_empty_message_generic
+            }),
                 color = colors.secondaryContent, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
         }
     }
@@ -481,7 +486,7 @@ private fun chartAxisLabel(minutes: Long): String = if (minutes < 60) {
 private fun reportDateRange(report: ListeningStatsReport): String {
     val start = Instant.ofEpochMilli(report.startTimeMs).atZone(ListeningStatsZone).toLocalDate()
     val end = Instant.ofEpochMilli(report.endTimeMs).atZone(ListeningStatsZone).toLocalDate()
-    return if (report.period == ListeningStatsPeriod.Month) {
+    return if (report.period == ListeningStatsPeriod.Month && !report.partialPeriod) {
         start.format(DateTimeFormatter.ofPattern(if (Locale.getDefault().language == "zh") "yyyy年M月" else "MMMM yyyy"))
     } else {
         val pattern = DateTimeFormatter.ofPattern(if (start.year == end.year) "M.d" else "yyyy.M.d")

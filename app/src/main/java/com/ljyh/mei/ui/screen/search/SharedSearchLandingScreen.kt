@@ -167,6 +167,29 @@ fun SharedSearchLandingScreen(
                     )
                 }
             }
+            val hotSearches = state.discovery?.hotSearches.orEmpty()
+            if (hotSearches.isNotEmpty()) {
+                item(key = "hot-searches") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.search_hot_queries), Modifier.padding(horizontal = 16.dp),
+                            style = IosTypography.title2, fontWeight = FontWeight.Bold, color = colors.content)
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().swipeBackExcluded(),
+                        ) {
+                            items(hotSearches, key = { it }) { query ->
+                                GlasmioButton(
+                                    onClick = {
+                                        Screen.SearchResult.navigate(navController) { addPath(Uri.encode(query)); addPath("1") }
+                                    },
+                                    style = GlassSurfaceStyle.Navigation,
+                                ) { Text(query) }
+                            }
+                        }
+                    }
+                }
+            }
             item(key = "popular-title") {
                 Text(
                     text = stringResource(R.string.search_popular_recommendations),

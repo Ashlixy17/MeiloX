@@ -1039,7 +1039,11 @@ internal fun buildCacheInfo(
         }
 
         LyricSource.Provider -> sources.filterIsInstance<LyricSourceData.Provider>().firstOrNull()?.lyric?.let {
-            Triple(it.text, it.translation, "LRC")
+            val content = if (lyricData.isVerbatim) it.wordTimed else it.text
+            if (content != null && !it.romanization.isNullOrBlank()) {
+                val annotated = com.google.gson.JsonObject().apply { addProperty("text", content); addProperty("romanization", it.romanization) }
+                Triple(annotated.toString(), it.translation, if (lyricData.isVerbatim) "QRC+roma" else "LRC+roma")
+            } else Triple(content, it.translation, if (lyricData.isVerbatim) "QRC" else "LRC")
         } ?: Triple(null, null, "LRC")
         else -> Triple(null, null, "LRC")
     }
@@ -1052,6 +1056,12 @@ internal fun CachedLyric.toLyricData(): LyricData? {
     }
     var restoredVerbatim = isVerbatim
     val lyrics = when (parserType) {
+        "QRC+roma", "LRC+roma" -> {
+            val stored = runCatching { com.google.gson.JsonParser.parseString(content).asJsonObject }.getOrNull() ?: return null
+            val text = stored.get("text")?.takeIf { it.isJsonPrimitive }?.asString ?: return null
+            val parsed = if (parserType == "QRC+roma") QRCParser.parse(text, translation) else LRCParser.parse(text, translation)
+            attachPhonetics(parsed, stored.get("romanization")?.takeIf { it.isJsonPrimitive }?.asString)
+        }
         "TTML" -> TTMLParser().parse(content)
         "YRC" -> YRCParser.parse(content, translation)
         "QRC" -> {
@@ -1085,9 +1095,10 @@ internal fun MediaMetadata.lyricStorageKey(): String =
     else TrackRefCodec.storageKey(trackRef)
 
 internal fun SourceLyrics.toProviderLyricData(): LyricData {
-    val parsed = LRCParser.parse(text, translation)
+    val words = wordTimed?.let { QRCParser.parse(it, translation) }?.takeIf { it.lines.isNotEmpty() }
+    val parsed = words ?: LRCParser.parse(text, translation)
     return if (parsed.lines.isEmpty()) createDefaultLyricData("没有歌词")
-        else LyricData(source = LyricSource.Provider, lyricLine = parsed)
+        else LyricData(isVerbatim = words != null, source = LyricSource.Provider, lyricLine = attachPhonetics(parsed, romanization))
 }
 
 internal fun LyricData.forLyricSession(session: BoundSourceFeatures?): LyricData =
