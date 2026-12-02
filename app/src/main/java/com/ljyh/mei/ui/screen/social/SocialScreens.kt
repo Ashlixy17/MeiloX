@@ -482,7 +482,8 @@ fun ConversationScreen(userId: String, viewModel: ConversationViewModel = hiltVi
             title = participantName ?: stringResource(R.string.private_conversation),
             backgroundColor = pageBackground,
             topBarBlurProgress = topBarBlurProgress,
-            bottomPadding = bottomPadding,
+            bottomPadding = bottomPadding + composerHeight,
+            scrollBarState = messageListState,
             onNavigateBack = navController::navigateUp,
         ) { contentPadding ->
             LazyColumn(
@@ -494,9 +495,7 @@ fun ConversationScreen(userId: String, viewModel: ConversationViewModel = hiltVi
                     start = 16.dp,
                     top = contentPadding.calculateTopPadding() + 12.dp,
                     end = 16.dp,
-                    // Keep the list layer full-screen while preserving the page's bottom safe
-                    // area and the measured floating composer height for the final message.
-                    bottom = contentPadding.calculateBottomPadding() + composerHeight,
+                    bottom = contentPadding.calculateBottomPadding(),
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {

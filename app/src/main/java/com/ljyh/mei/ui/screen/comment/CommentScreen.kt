@@ -141,7 +141,8 @@ fun CommentScreen(songId: String, viewModel: CommentViewModel = hiltViewModel())
     Box(Modifier.fillMaxSize()) {
         MeiloXPinnedPage(
             title = if (total > 0) stringResource(R.string.comment_title_count, total) else stringResource(R.string.comment_title),
-            bottomPadding = bottomPadding,
+            bottomPadding = bottomPadding + composerHeight + 16.dp,
+            scrollBarState = listState,
             topBarBlurProgress = if (pagingItems.itemCount > 0) topBarBlurProgress else 0f,
             onNavigateBack = { navController.popBackStack() },
             actions = { listOf(sortAction) },
@@ -152,7 +153,7 @@ fun CommentScreen(songId: String, viewModel: CommentViewModel = hiltViewModel())
                 modifier = Modifier.fillMaxSize().layerBackdrop(backdrop).trackBackdropPosition(backdrop),
                 contentPadding = PaddingValues(
                     top = paddingValues.calculateTopPadding() + 8.dp,
-                    bottom = paddingValues.calculateBottomPadding() + composerHeight + 16.dp,
+                    bottom = paddingValues.calculateBottomPadding(),
                 ),
             ) {
                 items(count = pagingItems.itemCount, key = { index -> pagingItems.peek(index)?.commentId ?: index }) { index ->

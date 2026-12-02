@@ -183,6 +183,7 @@ fun LogDetailDialog(
                         onNavigateBack = onDismiss,
                         backgroundColor = logBackgroundColor,
                         topBarBlurProgress = scrollProgress,
+                        scrollBarState = scrollState,
                         actions = {
                             listOf(meiloxHeaderAction(
                                 key = "log-detail.share",

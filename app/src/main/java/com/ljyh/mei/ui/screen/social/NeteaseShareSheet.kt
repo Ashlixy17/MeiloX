@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import android.content.Intent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,6 +42,7 @@ import androidx.lifecycle.viewModelScope
 import coil3.compose.AsyncImage
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.R
+import com.ljyh.mei.ui.navigation.MeiloXVerticalScrollBar
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.source.shared.SourceMessageContact as MessageContact
 import com.ljyh.mei.source.shared.SourceShareResource as ShareResource
@@ -193,95 +195,103 @@ fun NeteaseShareSheet(
         },
     ) {
         val padding = LocalGlasmioSheetContentPadding.current
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            contentPadding = PaddingValues(
-                start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp,
-                bottom = if (mode == NeteaseShareMode.Menu) padding.calculateBottomPadding() + 16.dp else 16.dp,
-            ),
-        ) {
-            item(key = "resource") { Box(Modifier.padding(bottom = 16.dp)) { ShareResourcePreview(resource) } }
-            when (mode) {
-                NeteaseShareMode.Menu -> item(key = "share-modes") {
-                    GlasmioGroupedList {
-                        if (state.canPrivate) ShareModeButton("paperplane", R.string.netease_private_message, showTopSeparator = false) {
-                            mode = NeteaseShareMode.PrivateMessage
-                        }
-                        if (state.canTimeline) ShareModeButton("arrowshape.turn.up.right", R.string.netease_timeline_share) {
-                            mode = NeteaseShareMode.Timeline
-                        }
-                        val chooserTitle = stringResource(R.string.system_share)
-                        ShareModeButton("square.and.arrow.up", R.string.system_share) {
-                            viewModel.shareLink(resource) { shareUrl ->
-                                val artists = metadata.artists.joinToString(" / ") { it.name }
-                                val text = buildString {
-                                append(metadata.title)
-                                if (artists.isNotBlank()) append(" — ").append(artists)
-                                if (!shareUrl.isNullOrBlank()) append("\n").append(shareUrl)
+        val listBottomInset = if (mode == NeteaseShareMode.Menu) padding.calculateBottomPadding() else 0.dp
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp,
+                    bottom = listBottomInset + 16.dp,
+                ),
+            ) {
+                item(key = "resource") { Box(Modifier.padding(bottom = 16.dp)) { ShareResourcePreview(resource) } }
+                when (mode) {
+                    NeteaseShareMode.Menu -> item(key = "share-modes") {
+                        GlasmioGroupedList {
+                            if (state.canPrivate) ShareModeButton("paperplane", R.string.netease_private_message, showTopSeparator = false) {
+                                mode = NeteaseShareMode.PrivateMessage
                             }
-                            context.startActivity(
-                                Intent.createChooser(
-                                    Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, metadata.title)
-                                        putExtra(Intent.EXTRA_TEXT, text)
-                                    },
-                                    chooserTitle,
-                                ),
-                            )
+                            if (state.canTimeline) ShareModeButton("arrowshape.turn.up.right", R.string.netease_timeline_share) {
+                                mode = NeteaseShareMode.Timeline
                             }
-                        }
-                    }
-                }
-                NeteaseShareMode.PrivateMessage -> {
-                    item(key = "message") {
-                        Box(Modifier.padding(bottom = 16.dp)) {
-                            ShareMessageField(message, { message = it }, R.string.share_message_optional)
-                        }
-                    }
-                    item(key = "recipients") {
-                        Text(stringResource(R.string.share_recipients_count, selectedContactIds.size),
-                            modifier = Modifier.padding(bottom = 12.dp), fontWeight = FontWeight.SemiBold)
-                    }
-                    when {
-                        state.isLoadingContacts -> item(key = "loading") {
-                            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                MeiloXProgressIndicator()
-                            }
-                        }
-                        state.contacts.isEmpty() && state.error == null -> item(key = "empty") {
-                            Text(stringResource(R.string.share_no_contacts))
-                        }
-                        else -> itemsIndexed(state.contacts, key = { _, contact -> "contact:${contact.id}" }) { index, contact ->
-                            val shape = ContinuousRoundedRectangle(
-                                topStart = if (index == 0) 26.dp else 0.dp,
-                                topEnd = if (index == 0) 26.dp else 0.dp,
-                                bottomStart = if (index == state.contacts.lastIndex) 26.dp else 0.dp,
-                                bottomEnd = if (index == state.contacts.lastIndex) 26.dp else 0.dp,
-                            )
-                            Box(Modifier.glasmioGroupedListBackground(shape)) {
-                                ContactSelectionRow(
-                                    contact = contact,
-                                    selected = contact.id in selectedContactIds,
-                                    showTopSeparator = index > 0,
-                                    onClick = {
-                                        selectedContactIds = if (contact.id in selectedContactIds) {
-                                            selectedContactIds - contact.id
-                                        } else selectedContactIds + contact.id
-                                    },
+                            val chooserTitle = stringResource(R.string.system_share)
+                            ShareModeButton("square.and.arrow.up", R.string.system_share) {
+                                viewModel.shareLink(resource) { shareUrl ->
+                                    val artists = metadata.artists.joinToString(" / ") { it.name }
+                                    val text = buildString {
+                                    append(metadata.title)
+                                    if (artists.isNotBlank()) append(" — ").append(artists)
+                                    if (!shareUrl.isNullOrBlank()) append("\n").append(shareUrl)
+                                }
+                                context.startActivity(
+                                    Intent.createChooser(
+                                        Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, metadata.title)
+                                            putExtra(Intent.EXTRA_TEXT, text)
+                                        },
+                                        chooserTitle,
+                                    ),
                                 )
+                                }
                             }
                         }
                     }
+                    NeteaseShareMode.PrivateMessage -> {
+                        item(key = "message") {
+                            Box(Modifier.padding(bottom = 16.dp)) {
+                                ShareMessageField(message, { message = it }, R.string.share_message_optional)
+                            }
+                        }
+                        item(key = "recipients") {
+                            Text(stringResource(R.string.share_recipients_count, selectedContactIds.size),
+                                modifier = Modifier.padding(bottom = 12.dp), fontWeight = FontWeight.SemiBold)
+                        }
+                        when {
+                            state.isLoadingContacts -> item(key = "loading") {
+                                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                                    MeiloXProgressIndicator()
+                                }
+                            }
+                            state.contacts.isEmpty() && state.error == null -> item(key = "empty") {
+                                Text(stringResource(R.string.share_no_contacts))
+                            }
+                            else -> itemsIndexed(state.contacts, key = { _, contact -> "contact:${contact.id}" }) { index, contact ->
+                                val shape = ContinuousRoundedRectangle(
+                                    topStart = if (index == 0) 26.dp else 0.dp,
+                                    topEnd = if (index == 0) 26.dp else 0.dp,
+                                    bottomStart = if (index == state.contacts.lastIndex) 26.dp else 0.dp,
+                                    bottomEnd = if (index == state.contacts.lastIndex) 26.dp else 0.dp,
+                                )
+                                Box(Modifier.glasmioGroupedListBackground(shape)) {
+                                    ContactSelectionRow(
+                                        contact = contact,
+                                        selected = contact.id in selectedContactIds,
+                                        showTopSeparator = index > 0,
+                                        onClick = {
+                                            selectedContactIds = if (contact.id in selectedContactIds) {
+                                                selectedContactIds - contact.id
+                                            } else selectedContactIds + contact.id
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    NeteaseShareMode.Timeline -> item(key = "message") {
+                        ShareMessageField(message, { message = it }, R.string.share_say_something)
+                    }
                 }
-                NeteaseShareMode.Timeline -> item(key = "message") {
-                    ShareMessageField(message, { message = it }, R.string.share_say_something)
-                }
+                state.error?.let { error -> item(key = "error") {
+                    Text(error, modifier = Modifier.padding(top = 12.dp), color = LocalGlassColors.current.destructive)
+                } }
             }
-            state.error?.let { error -> item(key = "error") {
-                Text(error, modifier = Modifier.padding(top = 12.dp), color = LocalGlassColors.current.destructive)
-            } }
+            MeiloXVerticalScrollBar(
+                state = listState,
+                modifier = Modifier.align(Alignment.CenterEnd),
+                trackPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = listBottomInset),
+            )
         }
         if (mode != NeteaseShareMode.Menu) Box(
             Modifier.fillMaxWidth().padding(bottom = padding.calculateBottomPadding()).padding(16.dp),

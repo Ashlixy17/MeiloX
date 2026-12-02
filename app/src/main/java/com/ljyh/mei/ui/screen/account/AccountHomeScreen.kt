@@ -561,6 +561,7 @@ fun ListeningRankScreen(userId: String, viewModel: ListeningRankViewModel = hilt
         title = stringResource(R.string.account_listening_rank),
         onNavigateBack = navController::navigateUp,
         bottomPadding = insets.calculateBottomPadding(),
+        scrollBarState = listState,
         collapseProgress = collapseProgress,
         topBarBlurProgress = collapseProgress,
     ) { contentPadding ->

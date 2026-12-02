@@ -177,6 +177,7 @@ internal fun ArtistDetailPageLayout(
         var headerTop by remember { mutableIntStateOf(0) }
             MeiloXPinnedPage(
                 title = title,
+                scrollBarState = if (isArtistUnavailable) null else scrollState,
                 modifier = titlePosition.pageModifier,
                 bottomPadding =
                     LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding(),
