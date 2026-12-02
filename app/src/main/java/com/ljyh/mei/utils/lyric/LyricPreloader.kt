@@ -12,6 +12,7 @@ import com.ljyh.mei.ui.model.LyricData
 import com.ljyh.mei.ui.model.LyricSourceData
 import com.ljyh.mei.utils.encrypt.QRCUtils
 import com.ljyh.mei.utils.DownloadLyrics
+import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.core.SourceRouter
 import kotlinx.coroutines.CancellationException
@@ -46,29 +47,26 @@ class LyricPreloader @Inject constructor(
      * @param metadata 歌曲元数据
      * @return 合并后的歌词数据，失败或无需预加载时返回 null
      */
-    suspend fun preload(metadata: MediaMetadata): LyricData? {
-        val songId = metadata.lyricStorageKey()
-        return try {
-            fetchAndMerge(metadata)
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (error: Exception) {
-            Timber.tag(TAG).w(error, "Unable to preload lyrics for %s", songId)
-            null
-        }
-    }
+    suspend fun preload(metadata: MediaMetadata): LyricData? = fetch(metadata, LyricRequest.Preload)
 
-    /** Download tags use the same host lyric sources without changing the displayed song. */
+    /** Download tags use the same lyric sources without populating the shared preload cache. */
     suspend fun downloadLyrics(metadata: MediaMetadata): String? = withTimeoutOrNull(8_000L) {
-        preload(metadata)?.let { data ->
-            if (data.isPureMusic) "[00:00.00]纯音乐，请欣赏" else DownloadLyrics.encode(data.lyricLine)
-        }
+        fetch(metadata, LyricRequest.Download)?.let(DownloadLyrics::forTag)
     }
 
-    private suspend fun fetchAndMerge(metadata: MediaMetadata): LyricData? {
+    private suspend fun fetch(metadata: MediaMetadata, request: LyricRequest): LyricData? = try {
+        fetchAndMerge(metadata, request.allowsPrivate(metadata.trackRef))
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (error: Exception) {
+        Timber.tag(TAG).w(error, "Unable to preload lyrics for %s", metadata.lyricStorageKey())
+        null
+    }
+
+    private suspend fun fetchAndMerge(metadata: MediaMetadata, allowPrivate: Boolean): LyricData? {
         val (legacy, provider) = coroutineScope {
             val identity = async { repository.neteaseId(metadata) }
-            val netDeferred = async { identity.await()?.let { fetchNetEase(it) } ?: Resource.Error("No matching lyric identity") }
+            val netDeferred = async { identity.await()?.let { fetchNetEase(it, allowPrivate) } ?: Resource.Error("No matching lyric identity") }
             val amDeferred = async { identity.await()?.let { fetchAM(it) } ?: Resource.Error("No matching lyric identity") }
             val qqDeferred = async { fetchQQ(metadata) }
             val providerDeferred = async {
@@ -80,7 +78,7 @@ class LyricPreloader @Inject constructor(
         }
         val (netResult, amResult, qqResult) = legacy
 
-        return withContext(Dispatchers.IO) {
+        val merged = withContext(Dispatchers.IO) {
             val isPureMusic = (netResult as? Resource.Success)?.data?.pureMusic == true
             val sources = mutableListOf<LyricSourceData>()
             provider?.let { sources.add(LyricSourceData.Provider(it)) }
@@ -103,11 +101,17 @@ class LyricPreloader @Inject constructor(
 
             mergeLyrics(sources, isPureMusic)
         }
+        val privateSession = (netResult as? Resource.Success)?.data?.privateSession
+        return when {
+            privateSession == null -> merged
+            allowPrivate && privateSession.isCurrentLyricSession() -> merged.forLyricSession(privateSession)
+            else -> null
+        }
     }
 
-    private suspend fun fetchNetEase(id: String): Resource<Lyric> {
+    private suspend fun fetchNetEase(id: String, allowPrivate: Boolean): Resource<Lyric> {
         return try {
-            repository.getLyricV1(id)
+            repository.getLyricV1(id, allowPrivate)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -190,4 +194,10 @@ class LyricPreloader @Inject constructor(
         }
         return null
     }
+}
+
+internal enum class LyricRequest {
+    Playback, Preload, Download;
+
+    fun allowsPrivate(track: TrackRef): Boolean = this != Preload && track.providerId == ProviderIds.NETEASE
 }

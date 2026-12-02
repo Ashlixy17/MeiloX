@@ -8,6 +8,8 @@ import com.ljyh.mei.constants.QqTimeout
 import com.ljyh.mei.constants.QqTimeoutKey
 import com.ljyh.mei.data.model.Lyric
 import com.ljyh.mei.data.model.MediaMetadata
+import com.ljyh.mei.data.model.availableLrc
+import com.ljyh.mei.data.model.isNeteasePlaceholderLrc
 import com.ljyh.mei.data.model.qq.u.LyricResult
 import com.ljyh.mei.data.model.qq.u.SearchResult
 import com.ljyh.mei.data.model.room.CachedLyric
@@ -26,6 +28,7 @@ import com.ljyh.mei.utils.encrypt.QRCUtils
 import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.SourceLyrics
 import com.ljyh.mei.source.api.TrackRefCodec
+import com.ljyh.mei.source.core.BoundSourceFeatures
 import com.ljyh.mei.source.core.SourceRouter
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
@@ -249,7 +252,7 @@ class LyricManager @Inject constructor(
                 val identity = repository.neteaseId(metadata)
                 if (!isCurrentLoad(songId, generation)) return@nativeLyrics
                 if (identity != null) {
-                    launch { fetchNetEaseLyric(identity, songId, generation) }
+                    launch { fetchNetEaseLyric(identity, songId, generation, LyricRequest.Playback.allowsPrivate(metadata.trackRef)) }
                     launch { fetchAMLLyric(identity, songId, generation) }
                 } else {
                     netLyricResult.value = Resource.Error("No matching lyric identity")
@@ -364,11 +367,19 @@ class LyricManager @Inject constructor(
      *
      * 写入 netLyricResult（Lyric 结构体，含 lrc/yrc/tlyric/ytlrc 等字段）。
      */
-    private suspend fun fetchNetEaseLyric(id: String, songId: String, generation: Long) {
+    private suspend fun fetchNetEaseLyric(id: String, songId: String, generation: Long, allowPrivate: Boolean) {
         try {
-            val result = repository.getLyricV1(id)
+            val result = repository.getLyricV1(id, allowPrivate)
             currentCoroutineContext().ensureActive()
-            if (isCurrentLoad(songId, generation)) netLyricResult.value = result
+            if (!isCurrentLoad(songId, generation)) return
+            netLyricResult.value = result
+            val session = (result as? Resource.Success)?.data?.privateSession ?: return
+            try {
+                session.awaitInvalidation()
+            } catch (_: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                if (isCurrentLoad(songId, generation)) lastMetadata?.let { loadLyrics(it, forceReload = true) }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -535,6 +546,7 @@ class LyricManager @Inject constructor(
             val variants: List<LyricData>,
         )
 
+        val privateSession = (net as? Resource.Success)?.data?.privateSession
         val mergeResult = withContext(Dispatchers.IO) {
             val isPureMusic = (net as? Resource.Success)?.data?.pureMusic == true
             val sources = mutableListOf<LyricSourceData>()
@@ -554,11 +566,12 @@ class LyricManager @Inject constructor(
                 }
             }
 
-            val roleTimeline = sources.filterIsInstance<LyricSourceData.NetEase>().firstOrNull()?.lyric?.lrc?.lyric
+            val roleTimeline = sources.filterIsInstance<LyricSourceData.NetEase>().firstOrNull()?.lyric?.availableLrc
             val variants = buildLyricVariants(sources, isPureMusic).map { data ->
-                if (netTerminal && qqTerminal && !roleTimeline.isNullOrBlank()) {
+                val aligned = if (netTerminal && qqTerminal && !roleTimeline.isNullOrBlank()) {
                     duetDetector.alignExisting(data, roleTimeline)
                 } else data
+                aligned.forLyricSession(privateSession)
             }
             val selectedSources = selectLyricSources(sources, selectedSource)
             val requested = selectedVariant?.let { variant -> variants.firstOrNull { lyricVariantOf(it) == variant } }
@@ -572,7 +585,7 @@ class LyricManager @Inject constructor(
             // Finish it before any UI update or suspending cache write.
             if (selectedVariant == null && netTerminal && qqTerminal && (am !is Resource.Success || selectedSource != null)) {
                 val netease = selectedSources.filterIsInstance<LyricSourceData.NetEase>().firstOrNull()
-                val lrcText = netease?.lyric?.lrc?.lyric
+                val lrcText = netease?.lyric?.availableLrc
                 if (netease != null && !lrcText.isNullOrBlank() && duetDetector.isDuetLikely(lrcText)) {
                     val qqSource = selectedSources.filterIsInstance<LyricSourceData.QQMusic>().firstOrNull()
                     val dueted = if (qqSource != null) {
@@ -591,9 +604,11 @@ class LyricManager @Inject constructor(
                 }
             }
             val (content, translation, parserType) = buildCacheInfo(selectedSources, lyricData)
-            MergeResult(lyricData, content, translation, parserType, variants)
+            // Duet alignment can derive even another source's selected text from private lyrics.
+            MergeResult(lyricData.forLyricSession(privateSession), content, translation, parserType, variants)
         }
 
+        if (privateSession != null && !privateSession.isCurrentLyricSession()) return
         if (!isCurrentSnapshot()) return
         mergeResult.variants.forEach { data -> lyricVariantOf(data)?.let { availableLyrics[it] = data } }
         updateLyricCandidates(metadata)
@@ -714,23 +729,28 @@ class LyricManager @Inject constructor(
         ) return
         val generation = loadGeneration
         val selectionGeneration = ++sourceSelectionGeneration
+        val privateChoice = candidate.variant?.let(availableLyrics::get)
+            ?.takeIf { it.source == LyricSource.NetEaseCloudMusic }?.privateSession
         scope.launch {
-            settingsMutex.withLock {
-                val settings = readSettings(songId)
-                candidate.qqSong?.let { qqSongRepository.insertSong(it.toQQSong(songId)) }
-                context.dataStore.edit {
-                    it[stringPreferencesKey("lyric_source_$songId")] = candidate.source.name
-                    val variantKey = stringPreferencesKey("lyric_variant_$songId")
-                    if (candidate.variant == null) it.remove(variantKey) else it[variantKey] = candidate.variant.name
+            if (privateChoice == null) {
+                settingsMutex.withLock {
+                    val settings = readSettings(songId)
+                    candidate.qqSong?.let { qqSongRepository.insertSong(it.toQQSong(songId)) }
+                    context.dataStore.edit {
+                        it[stringPreferencesKey("lyric_source_$songId")] = candidate.source.name
+                        val variantKey = stringPreferencesKey("lyric_variant_$songId")
+                        if (candidate.variant == null) it.remove(variantKey) else it[variantKey] = candidate.variant.name
+                    }
+                    settingsCache[songId] = settings.copy(source = candidate.source, variant = candidate.variant)
                 }
-                settingsCache[songId] = settings.copy(source = candidate.source, variant = candidate.variant)
             }
-            if (!isCurrentLoad(songId, generation) || selectionGeneration != sourceSelectionGeneration) return@launch
-            preferredSource = candidate.source
-            preferredVariant = candidate.variant
             val snapshot = candidate.variant?.let(availableLyrics::get)
                 ?: availableLyrics.values.firstOrNull { it.source == candidate.source && candidate.qqSong == null }
                 ?: createDefaultLyricData("歌词加载中", source = LyricSource.Loading)
+            if ((privateChoice ?: snapshot.privateSession)?.isCurrentLyricSession() == false ||
+                !isCurrentLoad(songId, generation) || selectionGeneration != sourceSelectionGeneration) return@launch
+            preferredSource = candidate.source
+            preferredVariant = candidate.variant
             publishRawLyricData(snapshot)
             updateLyricCandidates(metadata)
             if (candidate.source == LyricSource.QQMusic) {
@@ -817,6 +837,12 @@ class LyricManager @Inject constructor(
         preloadingSongId = null
         searchJob?.cancel()
         currentSongId = null
+        if (rawLyricData.privateSession != null || (netLyricResult.value as? Resource.Success)?.data?.privateSession != null) {
+            netLyricResult.value = Resource.Loading
+            availableLyrics.clear()
+            _lyricCandidates.value = emptyList()
+            publishRawLyricData(createDefaultLyricData("没有歌词"))
+        }
         settingsReady = false
         loadGeneration++
         sourceSelectionGeneration++
@@ -906,12 +932,15 @@ class LyricManager @Inject constructor(
     }
 
     private fun cacheLyrics(songId: String, lyrics: LyricData) {
-        lyricCache.update { cached ->
-            val updated = cached + (songId to lyrics)
-            if (updated.size > 5) updated - updated.keys.first() else updated
-        }
+        lyricCache.update { it.withSharedLyric(songId, lyrics) }
     }
 
+}
+
+internal fun Map<String, LyricData>.withSharedLyric(songId: String, lyrics: LyricData): Map<String, LyricData> {
+    if (lyrics.privateSession != null) return this
+    val updated = this + (songId to lyrics)
+    return if (updated.size > 5) updated - updated.keys.first() else updated
 }
 
 /** Compare stored content independently of whether the selected lyric changed the UI. */
@@ -921,6 +950,7 @@ internal fun buildLyricCacheUpdate(
     cacheInfo: Triple<String?, String?, String>,
     previous: CachedLyric?,
 ): CachedLyric? {
+    if (selected.privateSession != null) return null
     val content = cacheInfo.first ?: return null
     val entry = CachedLyric(
         songId = songId,
@@ -989,7 +1019,7 @@ internal fun buildCacheInfo(
             if (lyricData.isVerbatim) {
                 Triple(null, null, "YRC")
             } else {
-                val lrc = netease?.lyric?.lrc?.lyric?.takeIf { it.isNotBlank() }
+                val lrc = netease?.lyric?.availableLrc?.takeIf { it.isNotBlank() }
                 val translation = netease?.lyric?.tlyric?.lyric?.takeIf { it.isNotBlank() }
                 Triple(lrc, translation, "LRC")
             }
@@ -1017,6 +1047,9 @@ internal fun buildCacheInfo(
 
 /** Restores cached lyrics, including legacy LRC entries incorrectly tagged as QRC. */
 internal fun CachedLyric.toLyricData(): LyricData? {
+    if (sourceName == LyricSource.NetEaseCloudMusic.name && parserType == "LRC" && isNeteasePlaceholderLrc(content)) {
+        return null
+    }
     var restoredVerbatim = isVerbatim
     val lyrics = when (parserType) {
         "TTML" -> TTMLParser().parse(content)
@@ -1055,4 +1088,15 @@ internal fun SourceLyrics.toProviderLyricData(): LyricData {
     val parsed = LRCParser.parse(text, translation)
     return if (parsed.lines.isEmpty()) createDefaultLyricData("没有歌词")
         else LyricData(source = LyricSource.Provider, lyricLine = parsed)
+}
+
+internal fun LyricData.forLyricSession(session: BoundSourceFeatures?): LyricData =
+    if (session == null || privateSession === session) this else copy(privateSession = session)
+
+internal suspend fun BoundSourceFeatures.isCurrentLyricSession(): Boolean = try {
+    ensureCurrent()
+    true
+} catch (_: CancellationException) {
+    currentCoroutineContext().ensureActive()
+    false
 }

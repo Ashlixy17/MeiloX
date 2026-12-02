@@ -138,13 +138,13 @@ class ScriptNetworkPolicy(
             audio = base.newBuilder().dispatcher(audioDispatcher).callTimeout(0, TimeUnit.MILLISECONDS).build(),
             sdk = base.newBuilder().addInterceptor { chain ->
                 val request = chain.request().tag(SdkCall::class.java) ?: denied()
-                sdkGuard {
+                guardExchange {
                     request.ensureCurrent()
                     request.interceptor.intercept(chain)
                 }
             }.addInterceptor { chain ->
                 val request = chain.request().tag(SdkCall::class.java) ?: denied()
-                sdkGuard {
+                guardExchange {
                     request.ensureCurrent()
                     validateUrl(chain.request().url.toString())
                     if ((chain.request().body?.contentLength() ?: 0) > MAX_REQUEST_BYTES) denied()
@@ -411,7 +411,7 @@ class ScriptNetworkPolicy(
     }
 
     /** OkHttp dispatchers accept IO failures; unchecked codec/guard failures must return to the caller. */
-    private inline fun <T> sdkGuard(block: () -> T): T = try { block()
+    internal fun <T> guardExchange(block: () -> T): T = try { block()
     } catch (cancelled: CancellationException) { throw NetworkCancellation(cancelled)
     } catch (error: IOException) { throw error
     } catch (_: Exception) { throw SourceException(SourceErrorCode.INVALID_RESPONSE) }

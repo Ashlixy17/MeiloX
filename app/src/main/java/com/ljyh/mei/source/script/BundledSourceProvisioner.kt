@@ -170,7 +170,13 @@ internal object BundledSourceProvisioner {
 
     internal fun webCredentialsChanged(previous: Map<String, String>, next: Map<String, String>): Boolean =
         next["credentialOwner"] != null && (next["credentialOwner"] != previous["credentialOwner"] ||
-            previous["credentialAccountId"] != null && next["credentialAccountId"] != previous["credentialAccountId"])
+            verifiedAccountChanged(previous, next))
+
+    internal fun verifiedAccountChanged(previous: Map<String, String>, next: Map<String, String>): Boolean =
+        previous["credentialAccountId"] != null && previous["credentialAccountId"] != next["credentialAccountId"]
+
+    internal fun authenticatedSessionKind(type: String?): OnlineSessionKind =
+        if (type.equals("mobile", ignoreCase = true)) OnlineSessionKind.Mobile else OnlineSessionKind.Web
 
     internal fun sessionState(configuration: Map<String, String>, storage: Map<String, String>): OnlineSessionState {
         val cookie = storage["cookie"] ?: configuration["cookie"]
@@ -178,12 +184,13 @@ internal object BundledSourceProvisioner {
             legacyCookiePair.matches(cookie.orEmpty().trim())
         val authenticated = storage["credentialOwner"] != "" && accountToken(cookie, unboundHeader) != null
         val sessionType = storage["sessionType"]?.takeIf(String::isNotEmpty) ?: configuration["sessionType"]
-        val kind = when {
-            !authenticated -> OnlineSessionKind.None
-            sessionType.equals("mobile", ignoreCase = true) -> OnlineSessionKind.Mobile
-            else -> OnlineSessionKind.Web
-        }
+        val kind = if (authenticated) authenticatedSessionKind(sessionType) else OnlineSessionKind.None
         return OnlineSessionState(ProviderIds.NETEASE, authenticated, kind)
+    }
+
+    internal fun verifiedAccountToken(storage: Map<String, String>, userId: String): String? {
+        if (storage["credentialAccountId"] != userId) return null
+        return accountToken(storage["cookie"])?.takeIf { it == storage["credentialOwner"] }
     }
 
     private fun accountToken(value: String?, headerOnly: Boolean = false): String? {

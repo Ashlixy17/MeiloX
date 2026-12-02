@@ -3,7 +3,9 @@ package com.ljyh.mei.source.script
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
+import com.ljyh.mei.data.model.Lyric
 import com.ljyh.mei.source.api.*
+import com.ljyh.mei.source.lyrics.NeteaseCloudLyricClient
 import com.ljyh.mei.source.shared.OnlineSessionState
 import java.io.File
 import java.security.MessageDigest
@@ -48,7 +50,7 @@ internal class ScriptMusicProvider(
     private val compatibilityTracks: CompatibilityTrackStore? = null,
     private val commitCompatibilityTracks: ((() -> Unit) -> Unit) = { it() },
     private val onDomainRequest: () -> Unit = {},
-    useBundledNetEaseSession: Boolean = false,
+    private val useBundledNetEaseSession: Boolean = false,
     private val retireWebSession: () -> Unit = {},
 ) : MusicProvider, CatalogCapability, PlaybackCapability, LyricsCapability, ResourceValidationCapability,
     FeedCapability, TypedSearchCapability, AlbumCapability, ArtistCapability, PlaylistCapability,
@@ -72,6 +74,7 @@ internal class ScriptMusicProvider(
     } else null
     internal val localSession = mutableLocalSession?.asStateFlow()
     private val sessionRevision = MutableStateFlow(sessionFingerprint(storage()))
+    private var accountGeneration = 0L
     private val catalog = runtime.catalogCache
     @Volatile private var catalogOwner = catalog.bind(instanceId.value, version, sessionRevision.value)
     override val accountRevision = sessionRevision.asStateFlow()
@@ -114,6 +117,21 @@ internal class ScriptMusicProvider(
             }
         },
     )
+    private val cloudLyrics by lazy { NeteaseCloudLyricClient(network) }
+
+    internal suspend fun cloudLyric(songId: String, userId: String, revision: String?): Lyric? {
+        if (localSession?.value?.authenticated != true) return null
+        fun currentToken(): String? {
+            ensureCurrent()
+            if (status != SourceStatus.READY || sessionRevision.value != revision) return null
+            return BundledSourceProvisioner.verifiedAccountToken(storage(), userId)
+        }
+        val token = currentToken() ?: return null
+        return cloudLyrics.fetch(songId, userId, token) {
+            if (currentToken() != token) throw CancellationException("Cloud lyric account changed")
+        }
+    }
+
     private val operations = Mutex()
     private val gson = Gson()
     private val parser = ScriptContentParser(id, manifest.apiVersion, playlistEditActions, features, featureRoutes) { featureArtwork(it) }
@@ -1066,7 +1084,11 @@ internal class ScriptMusicProvider(
                         return@let
                     }
                     val nextStorage = values.filterKeys { it !in manifest.discardStorageKeys }
-                    val next = sessionFingerprint(nextStorage)
+                    // A verified NetEase UID can change without a new MUSIC_U. Revoke existing bindings
+                    // on replacement or removal, while letting restored credentials verify for the first time.
+                    val uidChanged = localSession != null && BundledSourceProvisioner.verifiedAccountChanged(inputStorage, nextStorage)
+                    val nextGeneration = if (uidChanged) accountGeneration + 1 else accountGeneration
+                    val next = sessionFingerprint(nextStorage)?.let { if (nextGeneration == 0L) it else "$it.$nextGeneration" }
                     val unknownAccountChanged = manifest.sessionKeys.isEmpty() && nextStorage != inputStorage &&
                         (SourceCapability.ACCOUNT in capabilities || "login" in features ||
                             manifest.permissions.effects.any { it == "web.page" || it == "web.auth" })
@@ -1095,6 +1117,7 @@ internal class ScriptMusicProvider(
                             }
                             currentCoroutineContext()[InvocationOwner]?.takeIf { it.provider === this && it.owner === callOwner }?.owner = rebound
                         }
+                        accountGeneration = nextGeneration
                         sessionRevision.value = next
                         mutableLocalSession?.value = BundledSourceProvisioner.sessionState(configurationSnapshot, nextStorage)
                     }
@@ -1137,29 +1160,8 @@ internal class ScriptMusicProvider(
         }
     }
 
-    private fun sessionFingerprint(values: Map<String, String>, includeVersion: Boolean = true): String? {
-        if (manifest.sessionKeys.isEmpty()) return null
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        if (includeVersion) digest.update(version.toByteArray(Charsets.UTF_8))
-        manifest.sessionKeys.sorted().forEach { key ->
-            val value = (values[key] ?: configurationSnapshot[key]).orEmpty()
-            val identity = manifest.sessionCookieNames[key]?.let { names ->
-                val cookies = linkedMapOf<String, String>()
-                value.split(';').forEach { part ->
-                    val split = part.indexOf('=')
-                    if (split > 0) cookies.putIfAbsent(part.substring(0, split).trim(), part.substring(split + 1).trim())
-                }
-                if (names.size == 1 && ';' !in value && names.none { value.trim().startsWith("$it=") }) {
-                    cookies[names.single()] = value.trim()
-                }
-                names.sorted().joinToString(";") { name -> "$name=${cookies[name].orEmpty()}" }
-            } ?: value
-            val bytes = identity.toByteArray(Charsets.UTF_8)
-            digest.update(key.toByteArray(Charsets.UTF_8)); digest.update(0)
-            digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array()); digest.update(bytes)
-        }
-        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(digest.digest())
-    }
+    private fun sessionFingerprint(values: Map<String, String>, includeVersion: Boolean = true): String? =
+        manifest.sessionFingerprint(values, configurationSnapshot, version.takeIf { includeVersion }, useBundledNetEaseSession)
 
     private fun ensureCurrent() {
         if (!enabled || !isCurrent()) {
@@ -1211,6 +1213,34 @@ internal class ScriptMusicProvider(
         val CATALOG_MUTATIONS = setOf("track.like", "collection.save", "playlist.create", "playlist.update", "playlist.delete",
             "playlist.addTracks", "playlist.removeTracks", "playlist.reorderTracks")
     }
+}
+
+internal fun PluginManifest.sessionFingerprint(values: Map<String, String>, configuration: Map<String, String>,
+    version: String?, bundledNetEase: Boolean): String? {
+    if (sessionKeys.isEmpty()) return null
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    if (version != null) digest.update(version.toByteArray(Charsets.UTF_8))
+    sessionKeys.sorted().forEach { key ->
+        val value = (values[key] ?: configuration[key]).orEmpty()
+        val identity = sessionCookieNames[key]?.let { names ->
+            val cookies = linkedMapOf<String, String>()
+            value.split(';').forEach { part ->
+                val split = part.indexOf('=')
+                if (split > 0) cookies.putIfAbsent(part.substring(0, split).trim(), part.substring(split + 1).trim())
+            }
+            if (names.size == 1 && ';' !in value && names.none { value.trim().startsWith("$it=") }) {
+                cookies[names.single()] = value.trim()
+            }
+            names.sorted().joinToString(";") { name -> "$name=${cookies[name].orEmpty()}" }
+        } ?: if (bundledNetEase && key == "sessionType") {
+            // The bundled source restores a missing type as Web on its first account read.
+            BundledSourceProvisioner.authenticatedSessionKind(value).name.lowercase()
+        } else value
+        val bytes = identity.toByteArray(Charsets.UTF_8)
+        digest.update(key.toByteArray(Charsets.UTF_8)); digest.update(0)
+        digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array()); digest.update(bytes)
+    }
+    return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(digest.digest())
 }
 
 /** Queue admission and execution share one bounded operation deadline. */

@@ -1,5 +1,6 @@
 package com.ljyh.mei.utils.lyric
 
+import com.ljyh.mei.data.model.availableLrc
 import com.ljyh.mei.ui.model.LyricData
 import com.ljyh.mei.ui.model.LyricSource
 import com.ljyh.mei.ui.model.LyricSourceData
@@ -135,7 +136,7 @@ fun mergeLyrics(sources: List<LyricSourceData>, isPureMusic: Boolean = false): L
     // 1) NetEase 非逐字（LRC）
     if (neteaseSource != null) {
         val n = neteaseSource.lyric
-        val lrc = n.lrc?.lyric
+        val lrc = n.availableLrc
         if (!lrc.isNullOrBlank()) {
             Timber.tag("LyricUtils").d("NetEase LRC")
             return LyricData(

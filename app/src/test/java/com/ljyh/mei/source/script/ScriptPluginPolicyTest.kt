@@ -2,6 +2,7 @@ package com.ljyh.mei.source.script
 
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.api.*
+import com.ljyh.mei.source.lyrics.NeteaseCloudLyricClient
 import com.google.gson.JsonParser
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.async
@@ -1464,6 +1465,64 @@ class ScriptPluginPolicyTest {
         assertEquals(mapOf("cookie" to ""), signedOut)
         assertEquals(signedOut, source.migrateStoredSession(oldConfig, signedOut))
         assertEquals(signedOut, source.configuredSession(config, signedOut, changed))
+    }
+
+    @Test fun cloudLyricsUseOnlyTheVerifiedAccountToken() {
+        val verified = mapOf("cookie" to "MUSIC_A=guest; MUSIC_U=token==; __csrf=csrf", "credentialOwner" to "token==",
+            "credentialAccountId" to "7", "userId" to "old")
+        val source = BundledSourceProvisioner
+        assertEquals("token==", source.verifiedAccountToken(verified, "7"))
+        assertEquals("token==", source.verifiedAccountToken(verified + ("cookie" to "token=="), "7"))
+        assertNull(source.verifiedAccountToken(verified, "old"))
+        assertNull(source.verifiedAccountToken(verified - "credentialAccountId", "7"))
+        assertNull(source.verifiedAccountToken(verified + ("credentialOwner" to ""), "7"))
+        assertNull(source.verifiedAccountToken(verified + ("cookie" to "MUSIC_U=new"), "7"))
+        assertFalse(source.verifiedAccountChanged(verified - "credentialAccountId", verified))
+        assertFalse(source.verifiedAccountChanged(verified, verified))
+        assertTrue(source.verifiedAccountChanged(verified, verified + ("credentialAccountId" to "8")))
+        assertTrue(source.verifiedAccountChanged(verified, verified - "credentialAccountId"))
+    }
+
+    @Test fun restoredBundledWebAccountKeepsItsRevisionOnFirstVerification() {
+        val manifest = PluginManifest.parse(minimal).copy(sessionKeys = setOf("cookie", "sessionType"),
+            sessionCookieNames = mapOf("cookie" to setOf("MUSIC_U")))
+        val legacy = mapOf("cookie" to "fixture==")
+        val verified = mapOf("cookie" to "MUSIC_U=fixture==", "credentialOwner" to "fixture==",
+            "credentialAccountId" to "7", "sessionType" to "Web")
+        fun revision(storage: Map<String, String>, bundled: Boolean = true) =
+            manifest.sessionFingerprint(storage, emptyMap(), "0.1.22", bundled)
+        assertNotNull(revision(legacy))
+        assertEquals(revision(legacy), revision(verified))
+        assertEquals(revision(verified), revision(verified + ("sessionType" to "web")))
+        assertEquals(revision(verified + ("sessionType" to "mobile")), revision(verified + ("sessionType" to "Mobile")))
+        assertNotEquals(revision(verified), revision(verified + ("sessionType" to "mobile")))
+        assertNotEquals(revision(verified), revision(verified + ("cookie" to "MUSIC_U=other")))
+        assertNotEquals(revision(legacy, false), revision(verified, false))
+    }
+
+    @Test fun privateLyricRequestsNeverFollowRedirects() = runTest {
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val requests = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String?>>()
+        server.createContext("/") { exchange ->
+            requests.add(exchange.requestURI.path to exchange.requestHeaders.getFirst("Cookie"))
+            exchange.responseHeaders.add("Location", "/redirected")
+            exchange.sendResponseHeaders(if (exchange.requestURI.path == "/redirected") 204 else 302, -1)
+            exchange.close()
+        }
+        server.start()
+        val client = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            chain.proceed(chain.request().newBuilder().url("http://127.0.0.1:${server.address.port}/lyric").build())
+        }.build()
+        try {
+            val policy = ScriptNetworkPolicy(listOf("interface.music.163.com"))
+            ScriptNetworkPolicy::class.java.getDeclaredField("client").apply { isAccessible = true }.set(policy, client)
+            assertNull(NeteaseCloudLyricClient(policy).fetch("1", "7", "fixture") {})
+            assertEquals(listOf("/lyric" to "MUSIC_U=fixture"), requests.toList())
+        } finally {
+            server.stop(0)
+            client.dispatcher.executorService.shutdown()
+            client.connectionPool.evictAll()
+        }
     }
 
     @Test fun trustedBundleMigrationPreservesLegacyMobileIdentityAndFallbackPosition() {
