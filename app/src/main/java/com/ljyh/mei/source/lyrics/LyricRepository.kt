@@ -12,6 +12,7 @@ import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.SourceAlbum
 import com.ljyh.mei.source.api.SourceArtist
 import com.ljyh.mei.source.api.Track
+import com.ljyh.mei.source.core.SourceRouter
 import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.core.TrackMatcher
 import com.ljyh.mei.playback.readDownloadResponse
@@ -30,7 +31,7 @@ import java.util.concurrent.TimeUnit
 
 /** Host lyric lookup never reads a content provider's account or selected-source preference. */
 @Singleton
-class LyricRepository @Inject constructor(qqApi: QQMusicUApiService) {
+class LyricRepository @Inject constructor(qqApi: QQMusicUApiService, private val sourceRouter: SourceRouter) {
     private val qq = QQLyricsExtension(qqApi)
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
@@ -78,7 +79,17 @@ class LyricRepository @Inject constructor(qqApi: QQMusicUApiService) {
             .post(body).header("Referer", "https://music.163.com/").build())) {
             is Resource.Success -> try {
                 val lyric = gson.fromJson(response.data, Lyric::class.java)
-                if (lyric.code == 200) Resource.Success(lyric) else Resource.Error("Lyrics unavailable")
+                if (lyric.code == 200) {
+                    val placeholder = lyric.uncollected == true ||
+                        (lyric.lrc?.lyric.orEmpty().contains("暂无歌词") &&
+                            lyric.yrc?.lyric.isNullOrBlank())
+                    if (placeholder) {
+                        val uid = sourceRouter.account(ProviderIds.NETEASE)
+                            ?.ref?.accountId?.value?.toLongOrNull()?.takeIf { it > 0 }
+                        NeteaseCloudLyricClient.fetch(id, uid)?.let { return Resource.Success(it) }
+                    }
+                    Resource.Success(lyric)
+                } else Resource.Error("Lyrics unavailable")
             } catch (_: Exception) { Resource.Error("Invalid lyric response") }
             is Resource.Error -> response
             Resource.Loading -> Resource.Loading

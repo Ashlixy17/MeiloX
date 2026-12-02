@@ -26,6 +26,8 @@ data class Lyric(
     val yrc: Yrc?,
     @SerializedName("pureMusic")
     val pureMusic: Boolean?,
+    @SerializedName("uncollected")
+    val uncollected: Boolean? = null,
 ) {
     data class Klyric(
         @SerializedName("lyric")

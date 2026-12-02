@@ -15,8 +15,11 @@ internal object DownloadLyrics {
 
     fun plainNetEase(lyric: Lyric?): String? {
         if (lyric?.pureMusic == true) return "[00:00.00]纯音乐，请欣赏"
-        val main = lyric?.lrc?.lyric?.withoutContributorMetadata()
-            ?.takeIf(lrcTimeline::containsMatchIn) ?: return null
+        val rawLrc = lyric?.lrc?.lyric?.withoutContributorMetadata()
+        if (lyric?.uncollected == true ||
+            (rawLrc?.contains("暂无歌词") == true && lyric?.yrc?.lyric.isNullOrBlank())
+        ) return null
+        val main = rawLrc?.takeIf(lrcTimeline::containsMatchIn) ?: return null
         val translation = sequenceOf(lyric.tlyric?.lyric, lyric.ytlrc?.lyric)
             .mapNotNull { it?.withoutContributorMetadata() }
             .firstOrNull(lrcTimeline::containsMatchIn)
