@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.screen.source
 
+import com.ljyh.mei.R
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -33,12 +34,13 @@ import javax.inject.Inject
 
 @HiltViewModel
 class SourceManagementViewModel @Inject constructor(
+    @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
     val registry: ProviderRegistry,
     val preferences: SourcePreferences,
     private val manager: ScriptPluginManager,
     val resolver: PlaybackResolver,
     private val updates: SourceUpdateManager,
-    private val features: SourceFeatureClient,
+    internal val features: SourceFeatureClient,
     private val compatibleSources: CompatibilityMarket,
 ) : ViewModel() {
     val settings = preferences.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SourceSettings())
@@ -104,7 +106,7 @@ class SourceManagementViewModel @Inject constructor(
         }
     }
     private fun showSourceError(error: Exception) {
-        message.value = sourceErrorMessage((error as? SourceException)?.code)
+        message.value = context.getString(sourceErrorResource((error as? SourceException)?.code))
     }
     fun reload() { action { manager.loadInstalled() } }
 
@@ -313,7 +315,7 @@ class SourceManagementViewModel @Inject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (version == fallbackOrderVersion) message.value = sourceErrorMessage((error as? SourceException)?.code)
+                if (version == fallbackOrderVersion) message.value = context.getString(sourceErrorResource((error as? SourceException)?.code))
             } finally {
                 if (version == fallbackOrderVersion) {
                     if (committed) stored?.let { savedFallbackOrder = it }
@@ -336,7 +338,7 @@ class SourceManagementViewModel @Inject constructor(
     fun chooseMatch(pending: PendingSourceMatch, candidate: MatchCandidate) = action {
         preferences.bind(pending.origin, candidate.track.ref)
         resolver.invalidate()
-        message.value = "已保存匹配，下次播放时生效"
+        message.value = context.getString(R.string.source_match_saved)
     }
 }
 
@@ -353,13 +355,18 @@ internal fun mergeFallbackOrder(saved: List<String>, reordered: List<String>): L
     return (saved.distinct().map { id -> if (id in visibleIds) visible[next++] else id } + visible.drop(next)).distinct()
 }
 
-internal fun sourceErrorMessage(code: SourceErrorCode?): String = when (code) {
-    SourceErrorCode.AUTH_REQUIRED, SourceErrorCode.AUTH_EXPIRED -> "音源需要重新登录或配置"
-    SourceErrorCode.TIMEOUT -> "音源请求超时"
-    SourceErrorCode.UNSUPPORTED -> "音源不支持此功能"
-    SourceErrorCode.MISSING_PROVIDER -> "音源已禁用或未安装"
-    SourceErrorCode.NOT_FOUND, SourceErrorCode.UNAVAILABLE -> "没有可用的音频资源"
-    SourceErrorCode.AMBIGUOUS_MATCH -> "请选择匹配的歌曲"
-    SourceErrorCode.INVALID_RESPONSE, SourceErrorCode.PLUGIN -> "插件格式、权限或返回数据无效"
-    else -> "操作失败，请检查音源配置或网络"
+@androidx.compose.runtime.Composable
+internal fun sourceErrorMessage(code: SourceErrorCode?): String =
+    androidx.compose.ui.res.stringResource(sourceErrorResource(code))
+
+@androidx.annotation.StringRes
+internal fun sourceErrorResource(code: SourceErrorCode?): Int = when (code) {
+    SourceErrorCode.AUTH_REQUIRED, SourceErrorCode.AUTH_EXPIRED -> R.string.source_auth_error
+    SourceErrorCode.TIMEOUT -> R.string.source_timeout_error
+    SourceErrorCode.UNSUPPORTED -> R.string.source_unsupported_error
+    SourceErrorCode.MISSING_PROVIDER -> R.string.source_missing_error
+    SourceErrorCode.NOT_FOUND, SourceErrorCode.UNAVAILABLE -> R.string.source_no_audio_error
+    SourceErrorCode.AMBIGUOUS_MATCH -> R.string.source_ambiguous_error
+    SourceErrorCode.INVALID_RESPONSE, SourceErrorCode.PLUGIN -> R.string.source_invalid_error
+    else -> R.string.source_generic_error
 }

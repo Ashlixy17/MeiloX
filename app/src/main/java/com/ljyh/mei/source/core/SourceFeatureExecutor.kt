@@ -30,6 +30,15 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.first
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+
+/** The host completed web.auth for this provider and login action in this execution. */
+internal class CompletedWebAuthentication(val provider: MusicProvider, val action: String, val ensureCurrent: () -> Unit) :
+    AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<CompletedWebAuthentication>
+}
 
 /** Host UI/SDK waits happen after each feature invocation has released the isolated runtime. */
 @Singleton
@@ -127,6 +136,7 @@ class SourceFeatureExecutor @Inject constructor(private val router: SourceRouter
         try {
             var input = original.deepCopy()
             var handled = 0
+            var webAuthentication: CoroutineContext = EmptyCoroutineContext
             while (true) {
                 ensureOwner()
                 val response = whileCurrent(checkAccount = !allowSessionChange) {
@@ -134,12 +144,14 @@ class SourceFeatureExecutor @Inject constructor(private val router: SourceRouter
                         ensureOwner()
                         (owner as? SourceCoreEffectCapability ?: throw SourceException(SourceErrorCode.UNSUPPORTED))
                             .invokeCoreOperation(coreOperation, input, revision)
-                    } else router.feature(providerId, feature, action, input, allowSessionChange = allowSessionChange,
-                        expectedProvider = owner, expectedAccountRevision = revision,
-                        onSessionCommitted = onSessionCommitted?.let { committed -> { next ->
-                            if (!ownerIsCurrent(checkAccount = false)) throw CancellationException("Source feature owner changed")
-                            committed(next)
-                        } })
+                    } else withContext(webAuthentication) {
+                        router.feature(providerId, feature, action, input, allowSessionChange = allowSessionChange,
+                            expectedProvider = owner, expectedAccountRevision = revision,
+                            onSessionCommitted = onSessionCommitted?.let { committed -> { next ->
+                                if (!ownerIsCurrent(checkAccount = false)) throw CancellationException("Source feature owner changed")
+                                committed(next)
+                            } })
+                    }
                 }
                 val envelope = response.takeIf(JsonElement::isJsonObject)?.asJsonObject
                 if (envelope?.has("hostEffect") != true) {
@@ -185,6 +197,9 @@ class SourceFeatureExecutor @Inject constructor(private val router: SourceRouter
                 }
                 stepActive.set(false)
                 ensureOwner()
+                if (kind == "web.auth" && feature == "login" && outcome is SourceHostEffectResult.Success) {
+                    webAuthentication = CompletedWebAuthentication(owner, action, outcome.ensureCurrent)
+                }
                 val effectResult = JsonObject().apply {
                     when (outcome) {
                         is SourceHostEffectResult.Success -> {

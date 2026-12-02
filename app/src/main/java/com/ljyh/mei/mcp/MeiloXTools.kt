@@ -15,6 +15,7 @@ import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.data.model.toSourceTrack
 import com.ljyh.mei.di.repository.HistoryRepository
+import com.ljyh.mei.playback.seekToPreviousTrack
 import com.ljyh.mei.playback.playbackOrderIndices
 import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.playback.toSystemLyricSong
@@ -257,9 +258,7 @@ internal class MeiloXTools @Inject constructor(
                 }
                 "skip_previous" -> {
                     if (player.currentMediaItem == null) throw McpToolError("The queue is empty")
-                    if (preferences?.get(PreviousPlaybackKey) != false) {
-                        if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem() else player.seekTo(0)
-                    } else player.seekToPrevious()
+                    player.seekToPreviousTrack(preferences?.get(PreviousPlaybackKey) != false)
                     player.play()
                 }
                 "seek_to" -> {

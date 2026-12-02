@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -103,8 +104,7 @@ import io.github.neoruaa.glasmio.ui.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flowOf
+import com.ljyh.mei.ui.screen.account.observedAccountRevision
 import kotlinx.coroutines.launch
 
 internal fun navigateSourceContent(nav: MeiNavigator, ref: ContentRef) {
@@ -288,10 +288,8 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
     val playlist = (state.detail as? SourceItem.PlaylistItem)?.playlist
     val album = (state.detail as? SourceItem.AlbumItem)?.album
     val tracks = state.items.filterIsInstance<SourceItem.TrackItem>().map { it.track }
-    val actions = playlist?.editableActions.orEmpty()
-    val canReorder = SourceCapability.PLAYLIST_EDIT in provider?.capabilities.orEmpty() &&
-        PlaylistEditAction.REORDER_TRACKS in actions &&
-        PlaylistEditAction.REORDER_TRACKS in (provider as? PlaylistEditCapability)?.playlistEditActions.orEmpty()
+    val actions = state.playlistEditActions(ref, provider)
+    val canReorder = PlaylistEditAction.REORDER_TRACKS in actions
     val title = state.title.ifBlank {
         stringResource(when (ref) {
             is PlaylistRef -> R.string.library_page_playlists
@@ -307,8 +305,10 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
             onMore = { track, anchor -> menu = track to anchor }, menuAnchorState = trackMenuAnchor)
     } else {
         val context = LocalContext.current
+        val resources = LocalResources.current
         val scope = rememberCoroutineScope()
         val ownerKey = Triple(ref, provider, state.accountRevision)
+        var confirmDelete by remember(ownerKey) { mutableStateOf(false) }
         val selection = rememberDetailSelection(ownerKey)
         var pendingDownload by remember(ownerKey) { mutableStateOf<SourceDetailTracks?>(null) }
         var bulkJob by remember(ownerKey) { mutableStateOf<Job?>(null) }
@@ -348,9 +348,9 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                     originTrackRef = track.ref)
             }
             viewModel.ensureDetailCurrent(snapshot)
-            DownloadManager.enqueue(context, songs, snapshot.title,
+            val queued = DownloadManager.enqueue(context, songs, snapshot.title,
                 playlistId = "source:${Uri.encode(ref.providerId)}:${ref.type.wireName}:${Uri.encode(ref.contentId)}", downloadPath = downloadPath)
-            Toast.makeText(context, context.getString(R.string.detail_download_queued, songs.size), Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, resources.getString(R.string.detail_download_queued, queued), Toast.LENGTH_SHORT).show()
         }
         fun prepareDownload(quality: MusicQuality? = null, ids: Set<String>? = null, prepared: SourceDetailTracks? = null) {
             if (bulkJob?.isActive == true) return
@@ -455,6 +455,10 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
         ).toMutableList().apply {
             if (canReorder) add(2, GlasmioCascadingMenuItem(stringResource(R.string.playlist_order_title), "line.3.horizontal",
                 enabled = !busy && order == null, onClick = { openOrder() }))
+            if (ref is PlaylistRef && PlaylistEditAction.UPDATE in actions) {
+                add(GlasmioCascadingMenuItem(stringResource(R.string.detail_playlist_edit), "pencil",
+                    enabled = !busy, onClick = { navigateSourcePlaylistEditor(nav, ref.providerId, ref) }))
+            }
             if (state.detail?.ref == ref) {
                 val cover = state.artworkUrl
                 if (cover.isNotBlank()) add(GlasmioCascadingMenuItem(
@@ -481,10 +485,14 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                                 putExtra(Intent.EXTRA_SUBJECT, title)
                                 putExtra(Intent.EXTRA_TEXT, listOfNotNull(title, link).joinToString("\n"))
                             }
-                            context.startActivity(Intent.createChooser(intent, context.getString(R.string.system_share)))
+                            context.startActivity(Intent.createChooser(intent, resources.getString(R.string.system_share)))
                         }
                     },
                 ))
+            }
+            if (ref is PlaylistRef && PlaylistEditAction.DELETE in actions) {
+                add(GlasmioCascadingMenuItem(stringResource(R.string.detail_playlist_delete), "trash",
+                    destructive = true, separatorBefore = true, enabled = !busy, onClick = { confirmDelete = true }))
             }
         }
         SongListDetailScreen(
@@ -581,6 +589,21 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                 SourceTrackActions(menu, { menu = null }, viewModel, playlist = playlist, menuAnchorState = trackMenuAnchor)
             },
         )
+        if (ref is PlaylistRef) {
+            GlasmioAlertDialog(
+                visible = confirmDelete && PlaylistEditAction.DELETE in actions,
+                onDismissRequest = { confirmDelete = false },
+                title = stringResource(R.string.detail_playlist_delete),
+                message = stringResource(R.string.detail_playlist_delete_confirmation, title),
+                buttons = listOf(
+                    GlasmioAlertButtonSpec(stringResource(R.string.cancel), { confirmDelete = false }, GlasmioAlertButtonRole.Cancel),
+                    GlasmioAlertButtonSpec(stringResource(R.string.delete), {
+                        confirmDelete = false
+                        viewModel.deletePlaylist(ref) { nav.navigateUp() }
+                    }, GlasmioAlertButtonRole.Destructive, enabled = !busy),
+                ),
+            )
+        }
         var retainedOrder by remember(ownerKey) { mutableStateOf<PlaylistOrderState<TrackRef>?>(null) }
         order?.let { current -> SideEffect { retainedOrder = current } }
         (order ?: retainedOrder)?.let { current ->
@@ -1089,7 +1112,7 @@ fun SourcePlaylistEditorScreen(providerId: String, playlistId: String? = null, v
         } }
     }
     GlasmioAlertDialog(visible = message != null, onDismissRequest = viewModel::dismissMessage, title = "操作失败",
-        message = message?.let(::sourceErrorMessage).orEmpty(), buttons = listOf(GlasmioAlertButtonSpec("好", onClick = viewModel::dismissMessage)))
+        message = message?.let { sourceErrorMessage(it) }.orEmpty(), buttons = listOf(GlasmioAlertButtonSpec("好", onClick = viewModel::dismissMessage)))
 }
 
 @Composable
@@ -1123,9 +1146,7 @@ private fun SourcePlaylistPicker(
     var showCreate by remember(track.providerId, provider, state.accountRevision) { mutableStateOf(false) }
     val canCreate = SourceCapability.PLAYLIST_EDIT in provider?.capabilities.orEmpty() &&
         PlaylistEditAction.CREATE in (provider as? PlaylistEditCapability)?.playlistEditActions.orEmpty()
-    val currentAccountRevision by remember(provider) {
-        (provider as? AccountRevisionCapability)?.accountRevision ?: flowOf(null)
-    }.collectAsState(initial = ((provider as? AccountRevisionCapability)?.accountRevision as? StateFlow<String?>)?.value)
+    val currentAccountRevision = (provider as? AccountRevisionCapability)?.accountRevision.observedAccountRevision()
     LaunchedEffect(track) {
         if (asSheet) viewModel.dismissMessage()
         viewModel.open(SourceContentRequest.Library(
@@ -1188,5 +1209,5 @@ private fun SourcePlaylistPicker(
         },
     )
     GlasmioAlertDialog(visible = message != null, onDismissRequest = viewModel::dismissMessage, title = "操作失败",
-        message = message?.let(::sourceErrorMessage).orEmpty(), buttons = listOf(GlasmioAlertButtonSpec("好", onClick = viewModel::dismissMessage)))
+        message = message?.let { sourceErrorMessage(it) }.orEmpty(), buttons = listOf(GlasmioAlertButtonSpec("好", onClick = viewModel::dismissMessage)))
 }

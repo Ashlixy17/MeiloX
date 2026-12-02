@@ -27,6 +27,7 @@ import com.ljyh.mei.playback.queue.PlaylistQueueSource
 import com.ljyh.mei.source.api.AlbumRef
 import com.ljyh.mei.source.api.ArtistRef
 import com.ljyh.mei.source.api.ProviderIds
+import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.api.TrackRefCodec
 import kotlinx.coroutines.flow.first
@@ -118,6 +119,9 @@ data class SourceContentQueueSnapshot(
     @field:SerializedName("hasMore") val hasMore: Boolean = false,
     @field:SerializedName("knownTotalCount") val knownTotalCount: Int? = null,
     @field:SerializedName("accountFingerprint") val accountFingerprint: String = "",
+    @field:SerializedName("precedingTracks") val precedingTracks: List<Track>? = null,
+    @field:SerializedName("insertedIndices") val insertedIndices: List<Int>? = null,
+    @field:SerializedName("appendedStart") val appendedStart: Int? = null,
 )
 
 data class PlaybackItemSnapshot(

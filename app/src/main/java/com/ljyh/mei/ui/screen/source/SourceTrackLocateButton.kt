@@ -13,8 +13,8 @@ import com.ljyh.mei.data.model.supportsNeteaseSongActions
 import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.screen.playlist.component.PlaylistLocateButton
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.derivedStateOf
 
 @Composable
 internal fun SourceTrackLocateButton(
@@ -26,13 +26,10 @@ internal fun SourceTrackLocateButton(
     modifier: Modifier = Modifier,
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
-    val track by remember(playerConnection) {
-        playerConnection.mediaMetadata
-            .map { metadata -> metadata?.takeIf { it.supportsNeteaseSongActions }?.trackRef }
-            .distinctUntilChanged()
-    }.collectAsState(
-        initial = playerConnection.mediaMetadata.value?.takeIf { it.supportsNeteaseSongActions }?.trackRef,
-    )
+    val metadata = playerConnection.mediaMetadata.collectAsStateWithLifecycle()
+    val track by remember(metadata) {
+        derivedStateOf { metadata.value?.takeIf { it.supportsNeteaseSongActions }?.trackRef }
+    }
     val revision by viewModel.contentRevision.collectAsState()
     val loadedTrackIds = remember(state.items) {
         HashSet<TrackRef>(state.items.size).apply {

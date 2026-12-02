@@ -418,6 +418,7 @@ fun ConversationScreen(userId: String, viewModel: ConversationViewModel = hiltVi
     val navController = LocalNavController.current
     val playerConnection = LocalPlayerConnection.current
     val context = LocalContext.current
+    val copyContentLabel = stringResource(R.string.message_copy_content)
     val currentUser = state.currentUserId
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     var draft by remember { mutableStateOf("") }
@@ -481,7 +482,8 @@ fun ConversationScreen(userId: String, viewModel: ConversationViewModel = hiltVi
             title = participantName ?: stringResource(R.string.private_conversation),
             backgroundColor = pageBackground,
             topBarBlurProgress = topBarBlurProgress,
-            bottomPadding = bottomPadding,
+            bottomPadding = bottomPadding + composerHeight,
+            scrollBarState = messageListState,
             onNavigateBack = navController::navigateUp,
         ) { contentPadding ->
             LazyColumn(
@@ -493,9 +495,7 @@ fun ConversationScreen(userId: String, viewModel: ConversationViewModel = hiltVi
                     start = 16.dp,
                     top = contentPadding.calculateTopPadding() + 12.dp,
                     end = 16.dp,
-                    // Keep the list layer full-screen while preserving the page's bottom safe
-                    // area and the measured floating composer height for the final message.
-                    bottom = contentPadding.calculateBottomPadding() + composerHeight,
+                    bottom = contentPadding.calculateBottomPadding(),
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -510,7 +510,7 @@ fun ConversationScreen(userId: String, viewModel: ConversationViewModel = hiltVi
                             setClipboard(
                                 context,
                                 message.payload.summary,
-                                context.getString(R.string.message_copy_content),
+                                copyContentLabel,
                             )
                         },
                     ) { openMenu ->

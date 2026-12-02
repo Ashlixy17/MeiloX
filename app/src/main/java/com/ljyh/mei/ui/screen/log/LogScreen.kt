@@ -26,6 +26,7 @@ import com.ljyh.mei.ui.navigation.MeiRoute
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationScaffold
 import io.github.neoruaa.glasmio.scaffold.navigation.GlasmioNavHeaderMotion
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.icons.SfIcon
 import androidx.compose.foundation.layout.asPaddingValues
@@ -102,7 +103,8 @@ fun LogFileItem(
 ) {
     val isCrash = file.name.startsWith("crash")
     val date = Date(file.lastModified())
-    val format = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
+    val locale = LocalConfiguration.current.locales[0]
+    val format = remember(locale) { SimpleDateFormat("MM-dd HH:mm:ss", locale) }
 
     Surface(
         modifier = Modifier
@@ -181,6 +183,7 @@ fun LogDetailDialog(
                         onNavigateBack = onDismiss,
                         backgroundColor = logBackgroundColor,
                         topBarBlurProgress = scrollProgress,
+                        scrollBarState = scrollState,
                         actions = {
                             listOf(meiloxHeaderAction(
                                 key = "log-detail.share",

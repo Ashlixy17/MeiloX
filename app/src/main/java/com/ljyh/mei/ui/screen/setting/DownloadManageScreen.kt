@@ -1,6 +1,7 @@
 package com.ljyh.mei.ui.screen.setting
 
 import com.ljyh.mei.ui.navigation.meiloxHeaderAction
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -94,6 +95,7 @@ fun DownloadManageScreen(
 ) {
     val navController = LocalNavController.current
     val context = LocalContext.current
+    val resumeDownloadLabel = stringResource(R.string.resumed_download)
     val scope = rememberCoroutineScope()
     val downloadDao = remember(context) { AppDatabase.getDatabase(context).downloadDao() }
     val allTasksFlow = remember(downloadDao) { downloadDao.getAll() }
@@ -113,7 +115,13 @@ fun DownloadManageScreen(
                 if (allTasks.isNotEmpty()) meiloxHeaderAction(
                     key = "downloads.clear",
                     contentDescription = stringResource(R.string.clear_downloads),
-                    onClick = { DownloadManager.deleteAll(context) },
+                    onClick = {
+                        scope.launch {
+                            if (!DownloadManager.deleteAll(context).await()) {
+                                Toast.makeText(context, R.string.downloads_delete_failed, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
                 ) { SfIcon("trash", null) } else null,
                 if (isNavigationTab) globalProfileHeaderAction() else null,
             )
@@ -158,7 +166,7 @@ fun DownloadManageScreen(
                             DownloadManager.resumeSong(
                                 context,
                                 task.songId,
-                                context.getString(R.string.resumed_download),
+                                resumeDownloadLabel,
                             )
                         }
                     },

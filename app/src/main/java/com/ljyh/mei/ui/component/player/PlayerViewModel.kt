@@ -530,6 +530,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun downloadSong(metadata: MediaMetadata, context: android.content.Context, requestedQuality: MusicQuality? = null) {
+        if (metadata.isLocal) return
         viewModelScope.launch {
             val quality = requestedQuality ?: try {
                 val saved = AppContext.instance.dataStore[DownloadQualityKey]
@@ -547,7 +548,7 @@ class PlayerViewModel @Inject constructor(
                 }
                 val downloadPath = AppContext.instance.dataStore[DownloadPathKey]
                     ?: com.ljyh.mei.utils.DownloadManager.getDefaultDownloadPath()
-                com.ljyh.mei.utils.DownloadManager.enqueue(
+                val queued = com.ljyh.mei.utils.DownloadManager.enqueue(
                     context = context,
                     songs = listOf(com.ljyh.mei.playback.SongDownloadInfo(
                         songId = TrackRefCodec.storageKey(metadata.trackRef),
@@ -564,7 +565,7 @@ class PlayerViewModel @Inject constructor(
                     playlistName = "单曲下载",
                     downloadPath = downloadPath,
                 )
-                android.widget.Toast.makeText(context, "已添加到下载队列", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(context, context.getString(com.ljyh.mei.R.string.detail_download_queued, queued), android.widget.Toast.LENGTH_SHORT).show()
             } catch (cancelled: CancellationException) { throw cancelled
             } catch (_: Exception) {
                 android.widget.Toast.makeText(context, "获取播放源失败", android.widget.Toast.LENGTH_SHORT).show()

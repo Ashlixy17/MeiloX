@@ -63,7 +63,7 @@ import com.ljyh.mei.source.platform.SourceWebPromptBridge
 import com.ljyh.mei.source.platform.SourceWebRequest
 import com.ljyh.mei.source.platform.SourceWebTransport
 import com.ljyh.mei.source.platform.createSourceWebProfile
-import com.ljyh.mei.source.platform.clearSourceWebProfile
+import com.ljyh.mei.source.platform.flushSourceWebProfile
 import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
 import com.ljyh.mei.ui.navigation.meiloxHeaderAction
@@ -72,7 +72,6 @@ import io.github.neoruaa.glasmio.core.swipeBackExcluded
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderCollapseDefaults
 import io.github.neoruaa.glasmio.ui.GlasmioButton
-import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -94,11 +93,6 @@ private fun SourceWebPage(page: SourceWebRequest, modifier: Modifier) {
     val dark = LocalGlassColors.current.isDark
     val neteaseAccountPage = page.scope.providerId == ProviderIds.NETEASE &&
         page.scope.feature == "web" && page.scope.action == "openPage"
-    val profileName = remember(page) {
-        val identity = "${page.scope.providerId}\n${page.scope.instanceId.value}"
-        "meilox-source-session-" + MessageDigest.getInstance("SHA-256")
-            .digest(identity.toByteArray()).joinToString("") { "%02x".format(it) }
-    }
     var title by remember(page) { mutableStateOf(page.recipe.title) }
     var webView by remember(page) { mutableStateOf<WebView?>(null) }
     var transport by remember(page) { mutableStateOf<SourceWebTransport?>(null) }
@@ -144,7 +138,7 @@ private fun SourceWebPage(page: SourceWebRequest, modifier: Modifier) {
             coroutineScope.launch {
                 try {
                     val cookies = transport?.selectedCookies() ?: JsonObject()
-                    if (page.recipe.auth && (cookies.getAsJsonObject("cookies")?.size() ?: 0) == 0) {
+                    if (!page.recipe.acceptsCookieResult(cookies)) {
                         pageError = true
                         finishing = false
                     } else page.finish(cookies)
@@ -182,8 +176,15 @@ private fun SourceWebPage(page: SourceWebRequest, modifier: Modifier) {
                     WebView(viewContext).apply {
                         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                         setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                        val profile = createSourceWebProfile(profileName)
-                        WebViewCompat.setProfile(this, profileName)
+                        val profile = try {
+                            createSourceWebProfile(context, page.profileName, page.browserProfileName).also {
+                                WebViewCompat.setProfile(this, page.browserProfileName)
+                            }
+                        } catch (_: Exception) {
+                            destroy()
+                            page.fail(SourceErrorCode.UNAVAILABLE)
+                            return@apply
+                        }
                         profile.serviceWorkerController.serviceWorkerWebSettings.apply {
                             blockNetworkLoads = false
                             allowFileAccess = false
@@ -323,7 +324,7 @@ private fun SourceWebPage(page: SourceWebRequest, modifier: Modifier) {
                             view.stopLoading()
                             view.webChromeClient = null
                             view.destroy()
-                            clearSourceWebProfile(profile)
+                            if (page.browserProfileName == page.profileName) flushSourceWebProfile(profile)
                         }
                     }
                 },

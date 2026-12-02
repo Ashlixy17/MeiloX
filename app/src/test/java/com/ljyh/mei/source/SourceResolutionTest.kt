@@ -7,6 +7,7 @@ import com.ljyh.mei.ui.model.availableFor
 import com.ljyh.mei.source.core.*
 import com.ljyh.mei.source.platform.SourceWebOwner
 import com.ljyh.mei.source.platform.SourceWebRecipe
+import com.ljyh.mei.source.platform.SourceWebRequest
 import com.ljyh.mei.ui.screen.source.mergeFallbackOrder
 import com.ljyh.mei.ui.screen.source.orderedPlayableInstances
 import com.ljyh.mei.ui.screen.search.SearchType
@@ -368,9 +369,51 @@ class SourceResolutionTest {
         val recipe = SourceWebRecipe.parse(SourceHostEffect("web.auth", parameters), owner)
         assertEquals(setOf("SESSION"), recipe.cookieNames)
         assertFalse(owner.toString().contains("private-fixture"))
+        val cookies = com.google.gson.JsonObject().apply { add("cookies", com.google.gson.JsonObject()) }
+        assertFalse(recipe.acceptsCookieResult(cookies))
+        parameters.addProperty("allowEmptyCookies", false)
+        assertFalse(SourceWebRecipe.parse(SourceHostEffect("web.auth", parameters), owner).acceptsCookieResult(cookies))
+        parameters.addProperty("allowEmptyCookies", true)
+        val recovery = SourceWebRecipe.parse(SourceHostEffect("web.auth", parameters), owner)
+        assertTrue(recovery.acceptsCookieResult(cookies))
+        assertFalse(recovery.acceptsCookieResult(com.google.gson.JsonObject()))
+        cookies.getAsJsonObject("cookies").addProperty("SESSION", "fixture")
+        assertTrue(recipe.acceptsCookieResult(cookies))
+        val invalid = parameters.deepCopy().apply { addProperty("allowEmptyCookies", "true") }
+        assertThrows(SourceException::class.java) { SourceWebRecipe.parse(SourceHostEffect("web.auth", invalid), owner) }
+        val missingNames = parameters.deepCopy().apply { remove("cookieNames") }
+        assertThrows(SourceException::class.java) { SourceWebRecipe.parse(SourceHostEffect("web.auth", missingNames), owner) }
         parameters.add("cookieHosts", com.google.gson.JsonArray().apply { add("other.example.com") })
         try { SourceWebRecipe.parse(SourceHostEffect("web.auth", parameters), owner); fail("Cookies may only leave approved page hosts") }
         catch (error: SourceException) { assertEquals(SourceErrorCode.PLUGIN, error.code) }
+    }
+
+    @Test fun neteaseBrowserLoginStartsEachAttemptWithoutThePreviousWebSession() {
+        val netease = ProviderInstanceId("script:org.meilox.source.netease:default")
+        val owner = SourceWebOwner(setOf("music.example.com"), mapOf("music.example.com" to "MUSIC_A=previous"),
+            SourceAccount(SourceAccountRef(netease, ProviderAccountId("A")), "Previous"), "fixture")
+        val parameters = com.google.gson.JsonObject().apply {
+            addProperty("url", "https://music.example.com/login")
+            add("cookieNames", com.google.gson.JsonArray().apply { add("MUSIC_U") })
+        }
+        val anchor = "source-session-generation"
+        fun request(type: String = "web.auth", provider: String = ProviderIds.NETEASE,
+            instance: ProviderInstanceId = netease, feature: String = "login", action: String = "webLogin"): SourceWebRequest {
+            val scope = SourceEffectScope(provider, instance, "1", null, feature, action, "screen", "token",
+                active = { true }, validate = {})
+            return SourceWebRequest(SourceWebRecipe.parse(SourceHostEffect(type, parameters), owner), scope, owner, anchor)
+        }
+        val login = request()
+        assertEquals(anchor, login.profileName)
+        assertNotEquals(anchor, login.browserProfileName)
+        assertNotEquals(login.browserProfileName, request().browserProfileName)
+        assertTrue(login.owner.cookieHeaders.isEmpty())
+        assertNull(login.owner.account)
+        for (ordinary in listOf(request(type = "web.page"), request(feature = "web", action = "openPage"),
+                request(provider = "other"), request(instance = ProviderInstanceId("fixture:other")))) {
+            assertEquals(anchor, ordinary.browserProfileName)
+            assertSame(owner, ordinary.owner)
+        }
     }
 
     @Test fun webMultipartKeepsSelectedFilesNativeAndPreservesRepeatedFields() {

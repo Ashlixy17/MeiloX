@@ -67,7 +67,7 @@ internal class MeshTexture(
 
 private fun textureSampler(bitmap: Bitmap): BitmapShader =
     BitmapShader(bitmap, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR).apply {
-        setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
+        if (android.os.Build.VERSION.SDK_INT >= 33) setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
     }
 
 private fun createSamplerFromSamples(

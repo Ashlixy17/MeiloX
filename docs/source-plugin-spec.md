@@ -248,6 +248,16 @@ The NetEase native SDK whitelist is `netease.transport`, `netease.urs`, `netease
 
 The pinned bundled NetEase source can call `netease.accountCaptcha` from `security.beginPhoneBinding` when the service requires interactive verification. The host opens the fixed official challenge and returns its validation with fresh device proof to the same bound invocation. Phone binding keeps pending host effects and user input in that invocation. Its source storage holds only expiring flow metadata for the active account.
 
+A source can offer app-confirmed QR sign-in by declaring all three actions below in `features.login`. The host displays **Scan to Sign In** in source settings and on the source account page.
+
+| Action | Input | Result |
+| --- | --- | --- |
+| `startQrLogin` | `{}` | `{ticket,url}`. Return an opaque ticket and the provider’s HTTPS sign-in URL on a permitted network domain. |
+| `pollQrLogin` | `{ticket}` | `{state,authenticated}`. Use `pending`, `scanned`, or `expired` with `false`. Return `authenticated` with `true` after official app confirmation and account verification. |
+| `cancelQrLogin` | `{ticket}` | Return `true` after dropping the matching attempt. Preserve the account. |
+
+The host renders the URL locally and keeps the ticket in memory. The source can store a digest to identify the active attempt. Declare credential keys in `sessionKeys` and replace them only in the verified poll response. Closing the sign-in page or backgrounding it cancels the attempt. The host checks the bound provider, version and account for every call. Earlier hosts keep displaying separately declared sign-in methods such as `webLogin`. A source that also declares `appQrLogin` keeps its existing QR flow.
+
 The QQ Music source can declare `qqmusic.qrLogin` for its `login.appQrLogin` action. It passes `{qrcodeId,imageBase64}` to `sdk.call`. The host verifies the supplied QQ Music QR image and displays it after subscribing to the matching authorization channel on `mu.y.qq.com`. Users can scan it with QQ, WeChat, or QQ Music. Confirmation returns `{qrcodeId,musicId,token}` to that action. The source exchanges the token, verifies the account and commits the encrypted session.
 
 The vendor security runtime used by `netease.securityHeaders` has process-wide state and no verified reset API. The host serializes calls and permits only the first source-instance owner for that process. A second owner receives `UNSUPPORTED`. Switching that SDK to another owner requires a process restart.
@@ -255,6 +265,8 @@ The vendor security runtime used by `netease.securityHeaders` has process-wide s
 ### Web effects
 
 Web parameters include a URL/title, optional page metadata, `cookieHosts`, explicit returned `cookieNames`, this source's `cookieHeaders`, fixed `bridgeAliases`, and typed `urlMappings`. `userAgentSuffix` appends up to 160 printable ASCII characters to the WebView's default user agent. `clientAppVersion` optionally supplies the `appVersion` and `appver` fields returned by `device.info`. The WebView page uses its normal network stack and may follow its own redirects and resource origins. Returned `cookieHosts` remain concrete hosts so the host exports only the requested session cookies. `cookieHeaders` keys seed only their named host. `web.auth` requires a cookie return whitelist. The result is `{closed:true,cookies:{name:value},cookie:'name=value; ...'}` from that profile only.
+
+`web.auth` normally requires a matching cookie to finish. Set `allowEmptyCookies: true` to let the user finish with an empty cookie map so the source can offer its login flow.
 
 Web Cookie login is source-neutral. Declare `feature.invoke`, `features.login` containing `webLogin`, `permissions.effects` containing `web.auth`, storage permission, and the required network hosts. The source settings page then exposes **Web login**. Declaring `account/login` also exposes the source's login route. A web-only source uses the shared account page; existing mobile login flows retain their own entry.
 

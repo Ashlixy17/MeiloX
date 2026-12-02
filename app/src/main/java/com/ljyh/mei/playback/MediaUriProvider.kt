@@ -13,6 +13,7 @@ import com.ljyh.mei.data.model.room.Song
 import com.ljyh.mei.data.model.room.SourceType
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.source.core.PlaybackResolver
+import com.ljyh.mei.source.local.resolveLocalAudio
 import com.ljyh.mei.source.core.SourceRouter
 import com.ljyh.mei.source.core.audioResourceIdentity
 import com.ljyh.mei.di.repository.SongRepository
@@ -28,7 +29,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import timber.log.Timber
-import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -162,7 +162,7 @@ class MediaUriProvider @Inject constructor(
         return readLocalPlaybackInfo(uri)
     }
 
-    internal suspend fun hasLocalSource(mediaId: String): Boolean = playableLocalSong(mediaId)?.let(::localUri) != null
+    internal suspend fun hasLocalSource(mediaId: String): Boolean = playableLocalSong(mediaId)?.let { localUri(it) } != null
 
     private suspend fun playableLocalSong(mediaId: String): Song? =
         localSong(mediaId)?.takeUnless { it.sourceType != SourceType.LOCAL && onlineSourceOverrides.contains(mediaId) }
@@ -346,7 +346,7 @@ class MediaUriProvider @Inject constructor(
         }
 
         val knownSource = resolvedMediaSource(mediaId).takeUnless { forDownload }
-            ?.takeIf { it.resolution?.actualAudioProviderId?.let { provider -> provider == ref.providerId } != false }
+            ?.takeIf { it.resolution.suppliesOriginalTrack(ref) && it.resolution?.instanceId == owner.instanceId }
             ?.takeIf { it.sourceIdentity != null && !sourceIsRejected(mediaId, it.sourceIdentity) }
         val knownQuality = MusicQuality.entries.firstOrNull { it.text == knownSource?.actualQuality }
             ?.takeIf { supportDolby || it != MusicQuality.DOLBY }
@@ -434,7 +434,7 @@ class MediaUriProvider @Inject constructor(
     ): MusicQuality? {
         val cached = urlCache["$mediaId:${quality.text}"]
         if (cached != null && cached.expiresAtMs > System.currentTimeMillis() &&
-            cached.owner === owner && cached.accountRevision == account && cached.hasSupportedQuality(mediaId) &&
+            cached.owner === owner && cached.ref == ref && cached.accountRevision == account && cached.hasSupportedQuality(mediaId) &&
             cached.actualQuality == quality.text && (forDownload || !cached.isRejectedSource(mediaId))) return quality
         return try {
             val capability = owner as? PlaybackCapability ?: return null
@@ -472,12 +472,10 @@ class MediaUriProvider @Inject constructor(
         trackRef(mediaId)?.let { it.providerId != ProviderIds.LOCAL } == true &&
             localSong(mediaId)?.sourceType != SourceType.LOCAL
 
-    private fun localUri(song: Song): Uri? {
-        val path = song.path ?: return null
-        val uri = Uri.parse(path)
-        if (uri.scheme == "content") return uri
-        val file = if (uri.scheme == "file") File(uri.path ?: return null) else File(path)
-        return file.takeIf(File::exists)?.let(Uri::fromFile)
+    private suspend fun localUri(song: Song): Uri? = try {
+        context.contentResolver.resolveLocalAudio(song.path).uri.toUri()
+    } catch (_: SourceException) {
+        null
     }
 
     private suspend fun readLocalPlaybackInfo(uri: Uri): LocalPlaybackInfo = withContext(Dispatchers.IO) {

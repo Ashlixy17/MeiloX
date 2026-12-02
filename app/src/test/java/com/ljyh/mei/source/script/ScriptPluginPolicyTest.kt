@@ -1425,20 +1425,73 @@ class ScriptPluginPolicyTest {
     private val minimal = """{"id":"example.source","name":"Example","author":"Author","version":"1",
         "apiVersion":1,"capabilities":["catalog.search","playback.resolve"]}"""
 
+    @Test fun migratedSessionKeepsTheCurrentAccountAcrossConfigurationChanges() {
+        val source = BundledSourceProvisioner
+        val config = mapOf("deviceId" to "old-device")
+        val changed = mapOf("deviceId" to "new-device")
+        val oldConfig = config + mapOf("cookie" to "MUSIC_U=before; MUSIC_A=old", "csrf" to "old-csrf",
+            "refreshToken" to "old-refresh", "sessionType" to "mobile")
+        val device = mapOf("deviceRegisteredModel" to "test")
+        val unbound = source.migrateStoredSession(oldConfig, device)
+        assertEquals(oldConfig["cookie"], unbound["cookie"])
+        assertEquals("mobile", unbound["sessionType"])
+        assertFalse("credentialOwner" in unbound)
+        for (token in listOf("before", "after")) {
+            val mixed = device + mapOf("cookie" to "MUSIC_U=$token; MUSIC_A=old; __csrf=old", "musicA" to "old",
+                "csrf" to "old", "refreshToken" to "old-refresh", "userId" to "9", "credentialAccountId" to "9",
+                "ncblSessions" to "stale history", "pending:login" to "stale login")
+            val recovered = source.migrateStoredSession(oldConfig, mixed)
+            assertEquals(mixed["cookie"], recovered["cookie"])
+            assertFalse("credentialOwner" in recovered)
+            assertEquals("retired", source.migrateStoredSession(oldConfig, mixed + ("credentialOwner" to "retired"))["credentialOwner"])
+            if (token != "before") assertEquals(mixed, recovered)
+        }
+
+        val verified = device + mapOf("cookie" to "MUSIC_U=after; MUSIC_A=current", "credentialOwner" to "after",
+            "credentialAccountId" to "11", "refreshToken" to "current-refresh", "sessionType" to "mobile")
+        assertEquals(verified, source.migrateStoredSession(oldConfig, verified))
+        assertEquals(verified, source.configuredSession(config, verified, changed))
+        assertTrue(source.webCredentialsChanged(emptyMap(), verified))
+        assertFalse(source.webCredentialsChanged(verified, verified))
+        assertTrue(source.webCredentialsChanged(verified, verified + ("credentialAccountId" to "12")))
+        val header = "MUSIC_A=manual-anonymous; MUSIC_U=manual==; __csrf=manual-csrf"
+        val manual = source.configuredSession(config, verified, changed + ("cookie" to header))
+        assertEquals(mapOf("cookie" to header, "credentialOwner" to "manual=="), manual)
+        assertEquals(manual, source.migrateStoredSession(oldConfig, manual))
+        assertEquals(manual, source.configuredSession(config, manual, changed))
+
+        val signedOut = source.configuredSession(config, manual, changed + ("cookie" to ""))
+        assertEquals(mapOf("cookie" to ""), signedOut)
+        assertEquals(signedOut, source.migrateStoredSession(oldConfig, signedOut))
+        assertEquals(signedOut, source.configuredSession(config, signedOut, changed))
+    }
+
     @Test fun trustedBundleMigrationPreservesLegacyMobileIdentityAndFallbackPosition() {
         val values = androidx.datastore.preferences.core.mutablePreferencesOf(
             com.ljyh.mei.constants.CookieKey to "fixture-token==",
             com.ljyh.mei.constants.NeteaseMusicAKey to "fixture-anonymous",
             com.ljyh.mei.constants.NeteaseCsrfKey to "fixture-csrf",
             com.ljyh.mei.constants.NeteaseUrsAppIdKey to "fixture-urs",
+            com.ljyh.mei.constants.NeteaseRefreshTokenKey to "fixture-refresh",
             com.ljyh.mei.constants.DeviceIdKey to "fixture-device",
             com.ljyh.mei.constants.UserIdKey to "1234",
         )
-        val migrated = BundledSourceProvisioner.legacyConfiguration(values)
-        assertEquals("mobile", migrated["sessionType"])
+        val source = BundledSourceProvisioner
+        val inferred = source.legacyStorage(values)
+        assertEquals("mobile", inferred["sessionType"])
+        assertFalse("credentialOwner" in inferred)
+        values[com.ljyh.mei.constants.NeteaseSessionTypeKey] = "Mobile"
+        val migrated = source.legacyStorage(values)
+        assertEquals("fixture-token==", migrated["credentialOwner"])
+        assertEquals("fixture-refresh", migrated["refreshToken"])
         assertEquals("MUSIC_U=fixture-token==; MUSIC_A=fixture-anonymous; __csrf=fixture-csrf", migrated["cookie"])
-        assertEquals("fixture-device", migrated["deviceId"])
+        assertEquals(mapOf("deviceId" to "fixture-device"), source.legacyConfiguration(values))
         assertEquals("1234", migrated["userId"])
+        values[com.ljyh.mei.constants.NeteaseSessionTypeKey] = "Web"
+        assertFalse("credentialOwner" in source.legacyStorage(values))
+        values[com.ljyh.mei.constants.NeteaseSessionTypeKey] = "Mobile"
+        values.remove(com.ljyh.mei.constants.CookieKey)
+        assertFalse("credentialOwner" in source.legacyStorage(values))
         assertEquals(listOf("qq", "script:org.meilox.source.netease:default", "local", "missing"),
             BundledSourceProvisioner.legacyOrder(listOf("qq", "netease", "local", "missing")))
         val asset = java.io.File("src/main/assets/music-sources/netease.meisource").readBytes()
@@ -1470,6 +1523,12 @@ class ScriptPluginPolicyTest {
         assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.Mobile, kind(mapOf("sessionType" to "Mobile")))
         assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "")))
         assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "MUSIC_A=fixture")))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "URS_APPID=fixture")))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "unknown=fixture")))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.Web, kind(mapOf("cookie" to "padded==")))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.Web,
+            kind(mapOf("cookie" to "token=with-padding==", "credentialOwner" to "token=with-padding==")))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "unknown=fixture", "credentialOwner" to "")))
         assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "MUSIC_U=\nfixture")))
         assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "   ")))
         assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to ";junk")))

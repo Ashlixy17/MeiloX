@@ -46,6 +46,7 @@ internal fun Modifier.playerAdditiveLayer(
     .then(PlayerAdditiveTransformElement(opacity, translation, layerOutsets))
     .then(PlayerAdditiveDrawElement(layerOutsets))
 
+@androidx.annotation.ChecksSdkIntAtLeast(api = 36)
 private fun CompositionLocalConsumerModifierNode.usesApi36HdrWindow(): Boolean =
     Build.VERSION.SDK_INT >= 36 &&
         currentValueOf(LocalActivity)?.window?.colorMode == ActivityInfo.COLOR_MODE_HDR

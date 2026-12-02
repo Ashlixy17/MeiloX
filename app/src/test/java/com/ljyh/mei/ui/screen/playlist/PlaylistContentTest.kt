@@ -29,6 +29,7 @@ import com.ljyh.mei.source.core.SourceRouter
 import com.ljyh.mei.source.script.SourceCatalogInvalidatedException
 import com.ljyh.mei.ui.screen.source.SourceContentRequest
 import com.ljyh.mei.ui.screen.source.SourceContentViewModel
+import com.ljyh.mei.ui.screen.source.playlistEditActions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -689,6 +690,46 @@ class PlaylistContentTest {
     }
 
     @Test
+    fun playlistManagementRequiresTheCurrentDetailAndItsGrantedActions() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val grants = setOf(PlaylistEditAction.UPDATE, PlaylistEditAction.DELETE)
+        val provider = DetailProvider(mapOf("owned" to grants, "protected" to emptySet()))
+        val registry = ProviderRegistry(listOf(provider))
+        val router = SourceRouter(registry, SourceMutationCoordinator(registry, backgroundScope))
+        val model = SourceContentViewModel(router, SourcePreferences(MemoryPreferences()), registry)
+        val owned = PlaylistRef(provider.id, "owned")
+        val readOnly = PlaylistRef(provider.id, "protected")
+        var navigated = false
+        try {
+            model.open(SourceContentRequest.Detail(readOnly))
+            runCurrent()
+            assertTrue(model.state.value.playlistEditActions(readOnly, provider).isEmpty())
+            model.deletePlaylist(readOnly) { navigated = true }
+            model.deletePlaylist(owned) { navigated = true }
+            model.updatePlaylist(readOnly, "New title", null)
+            runCurrent()
+            assertFalse(navigated)
+            assertTrue(provider.calls.none { it.startsWith("delete:") || it.startsWith("update:") })
+
+            model.open(SourceContentRequest.Detail(owned))
+            runCurrent()
+            val displayed = model.state.value
+            assertEquals(grants, displayed.playlistEditActions(owned, provider))
+            assertTrue(displayed.copy(cachedSnapshot = true).playlistEditActions(owned, provider).isEmpty())
+            assertTrue(displayed.playlistEditActions(readOnly, provider).isEmpty())
+            model.updatePlaylist(owned, "New title", null)
+            runCurrent()
+            model.deletePlaylist(owned) { navigated = true }
+            runCurrent()
+            assertEquals(listOf("update:owned", "delete:owned"), provider.calls.filter { it.startsWith("delete:") || it.startsWith("update:") })
+            assertTrue(navigated)
+        } finally {
+            try { model.viewModelScope.coroutineContext[Job]?.cancelAndJoin() }
+            finally { Dispatchers.resetMain() }
+        }
+    }
+
+    @Test
     fun sourceBulkTracksLoadEveryOpaqueIdAndReuseCacheWithoutChangingVisiblePages() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val provider = DetailProvider()
@@ -1129,13 +1170,13 @@ class PlaylistContentTest {
         }
     }
 
-    private class DetailProvider : MusicProvider, PlaylistCapability, AlbumCapability,
+    private class DetailProvider(private val editable: Map<String, Set<PlaylistEditAction>> = emptyMap()) : MusicProvider, PlaylistCapability, AlbumCapability,
         PlaylistEditCapability, AccountRevisionCapability, CatalogIndexCapability, LibraryCapability {
         override val id = "detail-fixture"
         override val displayName = "Detail fixture"
         override val capabilities = setOf(SourceCapability.PLAYLIST, SourceCapability.ALBUM, SourceCapability.PLAYLIST_EDIT, SourceCapability.LIBRARY)
         override val collections = setOf(LibraryCollection.LIKED_TRACKS)
-        override val playlistEditActions = setOf(PlaylistEditAction.REORDER_TRACKS)
+        override val playlistEditActions = setOf(PlaylistEditAction.REORDER_TRACKS) + editable.values.flatten()
         override val accountRevision = MutableStateFlow<String?>("account-A")
         var tracks = (1..65).map { Track(TrackRef(id, "track/$it:opaque"), "Track $it", emptyList()) }
         var reportedTrackCount: Int? = null
@@ -1151,7 +1192,7 @@ class PlaylistContentTest {
         override suspend fun playlist(ref: PlaylistRef): SourcePlaylist {
             calls += "playlist.get"
             val value = SourcePlaylist(ref, "Playlist$titleSuffix", trackCount = reportedTrackCount ?: tracks.size,
-                editableActions = playlistEditActions)
+                editableActions = editable[ref.playlistId] ?: playlistEditActions)
             beforeDetails(ref)
             return value
         }
@@ -1169,6 +1210,8 @@ class PlaylistContentTest {
             calls += "album.tracks" + if (page.refresh) ":refresh" else ""
             return trackPage(page)
         }
+        override suspend fun updatePlaylist(ref: PlaylistRef, title: String?, description: String?) { calls += "update:${ref.playlistId}" }
+        override suspend fun deletePlaylist(ref: PlaylistRef) { calls += "delete:${ref.playlistId}" }
         override suspend fun reorderTracks(ref: PlaylistRef, tracks: List<TrackRef>) {
             savedOrders += tracks.toList()
         }

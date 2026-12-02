@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -419,6 +420,7 @@ fun PodcastDetailScreen(
     val navController = LocalNavController.current
     val playerConnection = LocalPlayerConnection.current
     val context = androidx.compose.ui.platform.LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val sourceViewModel: com.ljyh.mei.ui.screen.source.SourceContentViewModel = hiltViewModel()
     val detail = state.detail
@@ -500,11 +502,11 @@ fun PodcastDetailScreen(
                     )
                 }
                 check(songs.isNotEmpty()) { "No downloadable programs" }
-                com.ljyh.mei.utils.DownloadManager.enqueue(
+                val queued = com.ljyh.mei.utils.DownloadManager.enqueue(
                     context = context, songs = songs, playlistName = detail?.podcast?.name.orEmpty(),
                     playlistId = queueId, downloadPath = downloadPath,
                 )
-                android.widget.Toast.makeText(context, context.getString(R.string.detail_download_queued, songs.size), android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(context, resources.getString(R.string.detail_download_queued, queued), android.widget.Toast.LENGTH_SHORT).show()
             } catch (error: kotlinx.coroutines.CancellationException) { throw error }
             catch (_: Exception) { android.widget.Toast.makeText(context, R.string.load_failed, android.widget.Toast.LENGTH_SHORT).show() }
         }

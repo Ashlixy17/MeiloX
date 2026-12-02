@@ -33,7 +33,7 @@ data class OnlineAccountProfile(
     val ref: SourceAccountRef get() = SourceAccountRef(instanceId, ProviderAccountId(id))
     val artistRef: ArtistRef? get() = artistId?.let { ArtistRef(providerId, it) }
 }
-data class OnlineAccountDetail(val profile: OnlineAccountProfile, val level: Int, val listenSongs: Int?, val createDays: Int?)
+data class OnlineAccountDetail(val profile: OnlineAccountProfile, val level: Int?, val listenSongs: Int?, val createDays: Int?)
 data class OnlineAccountConnectionPage(val users: List<OnlineAccountProfile>, val hasMore: Boolean, val nextOffset: Int)
 data class OnlineAccountPlaylist(
     val id: String, val name: String, val coverUrl: String?, val trackCount: Int,

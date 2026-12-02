@@ -39,9 +39,10 @@ import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.screen.NavigationBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
+import com.ljyh.mei.ui.screen.account.accountDestinations
+import com.ljyh.mei.ui.screen.account.observedAccountRevision
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.structuralEqualityPolicy
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import androidx.compose.foundation.layout.Arrangement
@@ -104,6 +105,8 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import coil3.compose.AsyncImage
 import com.ljyh.mei.R
+import com.ljyh.mei.source.script.ScriptMusicProvider
+import com.ljyh.mei.source.script.supportsSourceQrLogin
 import com.ljyh.mei.constants.LibraryStyle
 import com.ljyh.mei.constants.LibraryStyleKey
 import com.ljyh.mei.constants.LibraryDefaultPageKey
@@ -208,6 +211,7 @@ fun SourceFeedScreen(
     viewModel: SourceContentViewModel = hiltViewModel(key = "source-feed:${kind.name}:${providerId.orEmpty()}"),
 ) {
     val glassColors = LocalGlassColors.current
+    val emptyFeedText = stringResource(if (kind == FeedKind.HOME) R.string.source_empty_home else R.string.source_empty_discover)
     val context = LocalContext.current
     val player = LocalPlayerConnection.current
     val scope = rememberCoroutineScope()
@@ -278,6 +282,7 @@ fun SourceFeedScreen(
         val device = rememberDeviceInfo()
         val discoverColumns = if (device.isTablet) ((maxWidth - 20.dp) / 176.dp).toInt().coerceAtLeast(1) else 2
         val refreshing = state.providerId == selectedId && state.refreshing
+        val showHomeShimmer = kind == FeedKind.HOME && (state.providerId != selectedId || state.loading && state.sections.isEmpty())
         val showsLargeTitle = !device.isLandscape
         val collapseState = rememberMeiloXTitleCollapseState(listState, showsLargeTitle)
         val scrollEdgeState = rememberGlasmioHeaderScrollEdgeState(listState)
@@ -286,6 +291,7 @@ fun SourceFeedScreen(
         registerMeiloXNavigationViewport(listState)
         MeiloXPinnedPage(
             title = title,
+            scrollBarState = if (showHomeShimmer) null else listState,
             onNavigateBack = if (isNavigationTab) null else ({ nav.navigateUp() }),
             bottomPadding = bottom,
             collapseProgressProvider = collapseProvider,
@@ -293,10 +299,10 @@ fun SourceFeedScreen(
             backgroundColor = if (glassColors.isDark) glassColors.groupedBackground else Color.White,
             actions = {
                 listOfNotNull(
-                    if (providerId == null) sourceOptionsHeaderAction("source-feed-provider", "music.note.list", "切换音源", selectedId,
+                    if (providerId == null) sourceOptionsHeaderAction("source-feed-provider", "music.note.list", stringResource(R.string.source_choose), selectedId,
                         choices.map { it.id to it.displayName }, viewModel::selectProvider) else null,
                     if (kind != FeedKind.DISCOVER && categories.isNotEmpty()) sourceOptionsHeaderAction(
-                        "source-feed-category", "line.3.horizontal.decrease", "内容分类", categoryId ?: categories.first().id,
+                        "source-feed-category", "line.3.horizontal.decrease", stringResource(R.string.source_feed_categories), categoryId ?: categories.first().id,
                         categories.map { it.id to it.title },
                         { categoryId = it.takeIf(String::isNotEmpty) },
                     ) else null,
@@ -310,7 +316,7 @@ fun SourceFeedScreen(
                 indicatorPadding = glasmioHorizontalContentPadding(PaddingValues(top = padding.calculateTopPadding())),
                 onRefresh = { viewModel.refreshOnPull(feedRequest, selectedId) },
             ) {
-                if (kind == FeedKind.HOME && (state.providerId != selectedId || state.loading && state.sections.isEmpty())) {
+                if (showHomeShimmer) {
                     HomeShimmer(PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + HomeSectionSpacing))
                 } else LazyColumn(
                     state = listState,
@@ -367,7 +373,7 @@ fun SourceFeedScreen(
                             }
                         }
                         sourceBrowseStatus(state, state.sections.sumOf { if (it.cards.isNotEmpty()) it.cards.size else it.items.size },
-                            emptyText = if (kind == FeedKind.HOME) "暂无推荐内容" else "暂无发现内容",
+                            emptyText = emptyFeedText,
                             horizontalPadding = HomeRowHorizontalPadding,
                             onRetry = viewModel::refresh, onLoadMore = viewModel::loadMore,
                             onConfigure = { openSourceConfiguration(viewModel.pluginId(), nav) },
@@ -685,8 +691,7 @@ fun SourceLibraryScreen(
     val hasHistory = preferences?.get(ListeningHistoryEnabledKey) != false
     val sourceFeatures = (provider as? SourceFeatureCapability)?.features.orEmpty()
     val hasRadio = "personalRadio" in sourceFeatures["discovery"].orEmpty()
-    val hasListeningRank = "userPlayRecords" in sourceFeatures["stats"].orEmpty() &&
-        "accountDetail" in sourceFeatures["account"].orEmpty()
+    val hasListeningRank = Screen.AccountListeningRank in accountDestinations(selectedId, featureRoutes, sourceFeatures)
     val player = LocalPlayerConnection.current
     val overviewPages = remember(corePages, style, hasPodcasts, hasCloud, hasHistory) {
         LibraryPage.entries.filter { it in corePages ||
@@ -768,7 +773,7 @@ fun SourceLibraryScreen(
             horizontalContentPadding = 6.dp, largeTitleHorizontalPadding = 14.dp,
             verticalArrangement = Arrangement.spacedBy(0.dp), backgroundColor = if (colors.isDark) colors.groupedBackground else Color.White,
             onNavigateBack = if (isNavigationTab) null else ({ nav.navigateUp() }), actions = { listOfNotNull(
-                sourceOptionsHeaderAction("source-library-provider", "music.note.list", "切换音源", selectedId, choices.map { it.id to it.displayName }, viewModel::selectProvider),
+                sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId, choices.map { it.id to it.displayName }, viewModel::selectProvider),
                 if (isNavigationTab) globalProfileHeaderAction() else null) }) {
             overviewPages.forEachIndexed { index, pageItem -> item("source-library-category:${pageItem.name}") {
                 GlasmioListRow(title = stringResource(pageItem.titleRes), leading = { SfIcon(pageItem.symbol, null, tint = colors.accent) },
@@ -785,9 +790,7 @@ fun SourceLibraryScreen(
         return
     }
     val revisionFlow = (provider as? AccountRevisionCapability)?.accountRevision
-    val accountRevision = androidx.compose.runtime.key(provider) {
-        revisionFlow?.collectAsState(initial = (revisionFlow as? kotlinx.coroutines.flow.StateFlow<String?>)?.value)?.value
-    }
+    val accountRevision = revisionFlow.observedAccountRevision()
     val requiresSignIn = provider?.status == SourceStatus.NEEDS_CONFIGURATION ||
         listOfNotNull(state.takeIf { hasCoreCollection }, createdState?.takeIf { needsCreated }).any { loaded ->
             loaded.providerId == selectedId && loaded.providerVersion == provider?.version &&
@@ -800,7 +803,7 @@ fun SourceLibraryScreen(
         MeiloXPinnedListPage(title = title, bottomPadding = bottom,
             onNavigateBack = if (showArtists) ({ showArtists = false }) else if (isNavigationTab) null else ({ nav.navigateUp() }),
             actions = { listOfNotNull(
-                sourceOptionsHeaderAction("source-library-provider", "music.note.list", "切换音源", selectedId,
+                sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId,
                     choices.map { it.id to it.displayName }, viewModel::selectProvider),
                 if (isNavigationTab) globalProfileHeaderAction() else null) }) {
             if (category == null) item("signed-out-downloads") {
@@ -873,6 +876,10 @@ fun SourceLibraryScreen(
         filtered.mapNotNull { (it as? SourceItem.TrackItem)?.track }
     }
     val currentFilteredTracks = rememberUpdatedState(filteredTracks)
+    val playingMetadata = player?.mediaMetadata?.collectAsStateWithLifecycle()
+    val playingTrack = remember(playingMetadata) {
+        derivedStateOf(structuralEqualityPolicy()) { playingMetadata?.value?.trackRef }
+    }
     // Local function references can compare equal even when their captured source queue changes.
     val currentPlayVisible = rememberUpdatedState<(List<Track>, Int, Boolean) -> Unit> { tracks, index, randomStart ->
         playVisible(tracks, index, randomStart)
@@ -959,10 +966,11 @@ fun SourceLibraryScreen(
     }
     registerMeiloXNavigationViewport(listState)
     MeiloXPinnedPage(title = title, bottomPadding = bottom, collapseProgressProvider = collapseProvider,
+        scrollBarState = listState,
         topBarBlurProgressProvider = scrollEdgeProvider,
         onNavigateBack = if (showArtists) ({ showArtists = false }) else if (isNavigationTab) null else ({ nav.navigateUp() }),
         actions = { listOfNotNull(
-            sourceOptionsHeaderAction("source-library-provider", "music.note.list", "切换音源", selectedId, choices.map { it.id to it.displayName }, viewModel::selectProvider),
+            sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId, choices.map { it.id to it.displayName }, viewModel::selectProvider),
             if (LibraryCollection.FOLLOWED_ARTISTS in available && !showArtists) sourceOptionsHeaderAction("source-library-more", "line.3.horizontal.decrease", "媒体库分类", "", listOf("artists" to "关注歌手"), { showArtists = true }) else null,
             if (page == LibraryPage.Playlists && PlaylistEditAction.CREATE in (provider as? PlaylistEditCapability)?.playlistEditActions.orEmpty()) meiloxHeaderAction("source-library-create", "新建歌单", { navigateSourcePlaylistEditor(nav, selectedId) }) { SfIcon("plus", null) } else null,
             if (page == LibraryPage.Cloud && cloudViewModel != null) meiloxHeaderAction("source-library-upload", stringResource(R.string.cloud_upload),
@@ -1074,12 +1082,9 @@ fun SourceLibraryScreen(
                                 val onTrackMore = remember(item.track, selection) {
                                     { rect: Rect -> selection.value = item.track to rect }
                                 }
-                                val isCurrentTrack by remember(player, item.ref) {
-                                    player?.mediaMetadata
-                                        ?.map { it?.trackRef == item.ref }
-                                        ?.distinctUntilChanged()
-                                        ?: flowOf(false)
-                                }.collectAsState(initial = player?.mediaMetadata?.value?.trackRef == item.ref)
+                                val isCurrentTrack by remember(playingTrack, trackRef) {
+                                    derivedStateOf(structuralEqualityPolicy()) { playingTrack.value == trackRef }
+                                }
                                 CompositionLocalProvider(LocalLibraryShareArtwork provides artwork) {
                                     LandscapeMediaRow(modifier = rowPaddingModifier, landscape = landscape,
                                         image = item.artworkUrl, title = item.title, artist = artistText,
@@ -1218,6 +1223,8 @@ fun SourceAccountScreen(
                 if ("appQrLogin" in loginActions) {
                     GlasmioListRow(title = stringResource(R.string.source_login_qr), systemName = "qrcode", enabled = !busy,
                         onClick = { viewModel.login(providerId, "appQrLogin") })
+                } else if (supportsSourceQrLogin(loginActions)) {
+                    SourceQrLoginRow(provider as? ScriptMusicProvider, viewModel.features, !busy, onAuthenticated = viewModel::refresh)
                 }
                 if ("webLogin" in loginActions) {
                     GlasmioListRow(title = if (wechat) stringResource(R.string.source_login_qq) else "网页登录",

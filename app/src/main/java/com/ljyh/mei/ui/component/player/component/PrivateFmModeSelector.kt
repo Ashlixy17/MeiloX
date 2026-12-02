@@ -17,7 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -101,9 +100,8 @@ fun PrivateFmModeSelector(
 fun PrivateFmSceneSheet(connection: PlayerConnection, onDismissRequest: () -> Unit) {
     val mode by connection.privateFmMode.collectAsStateWithLifecycle()
     val selectedScene by connection.privateFmScene.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     var scenes by remember { mutableStateOf<List<PrivateFmScene>>(emptyList()) }
-    var loading by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
@@ -115,7 +113,6 @@ fun PrivateFmSceneSheet(connection: PlayerConnection, onDismissRequest: () -> Un
         error = null
         try {
             scenes = connection.loadPrivateFmScenes()
-            check(scenes.isNotEmpty()) { context.getString(R.string.private_fm_no_scenes) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -157,12 +154,12 @@ fun PrivateFmSceneSheet(connection: PlayerConnection, onDismissRequest: () -> Un
                     MeiloXProgressIndicator()
                 }
             }
-            error?.let { message -> item {
+            if (!loading && (error != null || scenes.isEmpty())) item {
                 Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(message)
+                    Text(error ?: stringResource(R.string.private_fm_no_scenes))
                     GlasmioButton({ reload++ }) { Text(stringResource(R.string.retry)) }
                 }
-            } }
+            }
             if (scenes.isNotEmpty()) item(key = "private-fm-scenes") {
                 GlasmioGroupedList(Modifier.selectableGroup()) {
                     scenes.forEachIndexed { index, option ->

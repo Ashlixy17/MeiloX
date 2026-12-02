@@ -58,6 +58,7 @@ import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.navigation.MeiloXDetailTitlePosition
+import com.ljyh.mei.ui.navigation.MeiloXVerticalScrollBar
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
 import com.ljyh.mei.ui.navigation.meiloxHeaderAction
@@ -475,6 +476,7 @@ internal fun SongListDetailPage(
     }
     MeiloXPinnedPage(
         title = title,
+        scrollBarState = listState,
         modifier = pageModifier,
         subtitle = subtitle,
         backgroundColor = backgroundColor,
@@ -495,15 +497,21 @@ internal fun SongListDetailPage(
         // Keep the opaque cover gradient available to button blending inside the scroll-edge fade layer.
         val blendBackground = backgroundBrush?.takeIf { topBarBlurProgress > 0f }
         Row(Modifier.fillMaxSize().then(blendBackground?.let { Modifier.background(it) } ?: Modifier)) {
-            Column(
-                Modifier.weight(1f)
-                    .fillMaxHeight()
-                    .testTag("DetailHeroPane")
-                    .verticalScroll(heroScrollState)
-                    .padding(panePadding),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                hero?.invoke(titleModifier)
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                Column(
+                    Modifier.fillMaxSize()
+                        .testTag("DetailHeroPane")
+                        .verticalScroll(heroScrollState)
+                        .padding(panePadding),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    hero?.invoke(titleModifier)
+                }
+                MeiloXVerticalScrollBar(
+                    heroScrollState,
+                    Modifier.align(Alignment.CenterEnd),
+                    trackPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()),
+                )
             }
             LazyColumn(
                 state = listState,

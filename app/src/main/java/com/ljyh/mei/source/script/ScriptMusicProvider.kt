@@ -49,6 +49,7 @@ internal class ScriptMusicProvider(
     private val commitCompatibilityTracks: ((() -> Unit) -> Unit) = { it() },
     private val onDomainRequest: () -> Unit = {},
     useBundledNetEaseSession: Boolean = false,
+    private val retireWebSession: () -> Unit = {},
 ) : MusicProvider, CatalogCapability, PlaybackCapability, LyricsCapability, ResourceValidationCapability,
     FeedCapability, TypedSearchCapability, AlbumCapability, ArtistCapability, PlaylistCapability,
     AccountCapability, LibraryCapability, LikeCapability, CollectionCapability, PlaylistEditCapability,
@@ -1015,7 +1016,12 @@ internal class ScriptMusicProvider(
             else -> SourceErrorCode.MISSING_PROVIDER
         })
         val authorization = currentCoroutineContext()[com.ljyh.mei.source.core.SourceMutationAuthorization]
+        val webAuth = currentCoroutineContext()[com.ljyh.mei.source.core.CompletedWebAuthentication]?.takeIf { auth ->
+            auth.provider === this && operation == "feature.invoke" && params.get("feature") == JsonPrimitive("login") &&
+                params.get("action") == JsonPrimitive(auth.action)
+        }
         authorization?.check?.invoke()
+        webAuth?.ensureCurrent?.invoke()
         val mutationOwner = read?.owner ?: catalogOwner
         val mutation = if (operation in CATALOG_MUTATIONS) {
             catalog.beginMutation(mutationOwner) { ensureCurrent(); read?.let(::ensureCatalog) }.also {
@@ -1044,20 +1050,42 @@ internal class ScriptMusicProvider(
                         read?.let(::ensureCatalog)
                     })
                 ensureCurrent()
+                webAuth?.ensureCurrent?.invoke()
+                val loginAction = if (operation == "feature.invoke" && params.get("feature") == JsonPrimitive("login"))
+                    params.get("action")?.asString else null
+                if (loginAction != null && loginAction in qrLoginActions) {
+                    currentCoroutineContext().ensureActive()
+                    verifySourceQrStorage(loginAction, call.result, inputStorage, call.storage ?: inputStorage,
+                        manifest.sessionKeys, allowSessionChange = onSessionCommitted != null)
+                }
+                val logout = loginAction == "logout" && call.result == JsonPrimitive(true)
+                if (logout) retireWebSession()
                 call.storage?.let { values ->
                     if (readOnlyStorage) {
                         if (values != inputStorage) invalid()
                         return@let
                     }
                     val nextStorage = values.filterKeys { it !in manifest.discardStorageKeys }
-                    saveStorage(nextStorage)
                     val next = sessionFingerprint(nextStorage)
+                    val unknownAccountChanged = manifest.sessionKeys.isEmpty() && nextStorage != inputStorage &&
+                        (SourceCapability.ACCOUNT in capabilities || "login" in features ||
+                            manifest.permissions.effects.any { it == "web.page" || it == "web.auth" })
+                    val accountChanged = next != callOwner.account || unknownAccountChanged
+                    val verifiedWebLogin = webAuth != null && call.result.isJsonObject &&
+                        call.result.asJsonObject.get("authenticated") == JsonPrimitive(true)
+                    val isolatedLogin = verifiedWebLogin && BundledSourceProvisioner.isNeteaseWebLogin(id, instanceId, "login", loginAction)
+                    val changedWebCredentials = manifest.id == BundledSourceProvisioner.NETEASE_ID &&
+                        id == ProviderIds.NETEASE && BundledSourceProvisioner.webCredentialsChanged(inputStorage, nextStorage)
+                    if (!logout && (isolatedLogin || changedWebCredentials || accountChanged && !verifiedWebLogin)) {
+                        // A verified isolated login never established the new account in the persistent WebView.
+                        retireWebSession()
+                    }
+                    saveStorage(nextStorage)
                     try {
                         if (!(call.result.isJsonObject && call.result.asJsonObject.has("hostEffect"))) onSessionCommitted?.invoke(next)
                     } finally {
                         // Durable credentials and their revision must remain in sync even if the caller was cancelled.
-                        val unknownAccountChanged = manifest.sessionKeys.isEmpty() && SourceCapability.ACCOUNT in capabilities && nextStorage != inputStorage
-                        if (next != callOwner.account || unknownAccountChanged) {
+                        if (accountChanged) {
                             val rebound = catalog.rebind(callOwner, next)
                             catalogOwner = rebound
                             val generation = 0L // A newly rebound cache owner starts at generation zero.

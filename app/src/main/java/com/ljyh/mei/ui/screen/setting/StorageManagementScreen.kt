@@ -34,7 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.work.WorkManager
+import androidx.room.withTransaction
+import com.ljyh.mei.utils.DownloadManager
 import com.ljyh.mei.AppContext
 import com.ljyh.mei.utils.deleteDownloadedArtwork
 import com.ljyh.mei.utils.withoutDownload
@@ -182,39 +183,25 @@ class StorageManagementViewModel @Inject constructor(
         File(context.cacheDir, "data").deleteContents()
     }
 
-    private suspend fun repairDownloads() {
+    private suspend fun repairDownloads() = database.withTransaction {
         val tasks = database.downloadDao().getAll().first()
         check(tasks.none { it.status == DownloadStatus.PENDING || it.status == DownloadStatus.DOWNLOADING }) {
             context.getString(R.string.storage_active_downloads_error)
         }
         tasks.filter { it.status == DownloadStatus.COMPLETED }.forEach { task ->
             val song = database.songDao().getSong(task.songId).first()
-            if (song?.path == null || !storedContentExists(song.path)) {
+            if (song?.path == null || song.sourceType == SourceType.LOCAL || !storedContentExists(song.path)) {
                 database.downloadDao().delete(task.songId)
-                song?.let {
+                song?.takeIf { it.sourceType == SourceType.DOWNLOAD }?.let {
                     database.songDao().updateSong(it.withoutDownload(context, task.songCover))
-                    deleteDownloadedArtwork(context, it.path)
+                    if (it.path != null && database.songDao().getByPath(it.path) == null) deleteDownloadedArtwork(context, it.path)
                 }
             }
         }
     }
 
     private suspend fun deleteAllDownloads() {
-        WorkManager.getInstance(context).cancelAllWorkByTag("download")
-        database.downloadDao().getAll().first().forEach { task ->
-            val song = database.songDao().getSong(task.songId).first()
-            song?.path?.let { path ->
-                runCatching {
-                    if (path.startsWith("content://")) context.contentResolver.delete(Uri.parse(path), null, null)
-                    else File(path).delete()
-                }
-            }
-            song?.let {
-                database.songDao().updateSong(it.withoutDownload(context, task.songCover))
-                deleteDownloadedArtwork(context, it.path)
-            }
-        }
-        database.downloadDao().deleteAll()
+        check(DownloadManager.deleteAll(context, database).await()) { context.getString(R.string.downloads_delete_failed) }
         database.downloadDao().clearPlaybackCounts()
     }
 
@@ -222,11 +209,14 @@ class StorageManagementViewModel @Inject constructor(
         context.contentResolver.query(Uri.parse(path), arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) cursor.getLong(0) else 0L
         } ?: 0L
-    } else File(path).length()
+    } else fileAtPath(path).length()
 
     private fun storedContentExists(path: String): Boolean = if (path.startsWith("content://")) {
-        runCatching { context.contentResolver.openFileDescriptor(Uri.parse(path), "r")?.use { true } ?: false }.getOrDefault(false)
-    } else File(path).isFile
+        context.contentResolver.query(Uri.parse(path), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { it.moveToFirst() } ?: true
+    } else !java.nio.file.Files.notExists(fileAtPath(path).toPath())
+
+    private fun fileAtPath(path: String) = File(if (path.startsWith("file://")) requireNotNull(Uri.parse(path).path) else path)
 
     private val StorageAction.completedMessage: Int get() = when (this) {
         StorageAction.AllCaches -> R.string.storage_all_caches_cleared

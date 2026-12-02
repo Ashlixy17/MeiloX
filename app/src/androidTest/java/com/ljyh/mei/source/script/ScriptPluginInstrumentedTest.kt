@@ -11,6 +11,7 @@ import com.ljyh.mei.source.api.*
 import com.ljyh.mei.source.core.PlaybackResolver
 import com.ljyh.mei.source.core.ProviderRegistry
 import com.ljyh.mei.source.core.SourceSettings
+import com.ljyh.mei.source.platform.SourceWebProfiles
 import com.ljyh.mei.source.update.CompatibilityMarketEntry
 import java.io.File
 import java.io.IOException
@@ -1590,6 +1591,119 @@ class ScriptPluginInstrumentedTest {
             assertEquals(1, effects)
             assertEquals(SourceStatus.READY, provider.status)
         } finally { directory.deleteRecursively() }
+    }
+
+    @Test
+    fun webProfileFollowsAccountChangesAcrossPluginOperations() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val runtime = ScriptRuntime(context)
+        assumeTrue(runtime.supported)
+        val directory = File(context.cacheDir, "web-account-${java.util.UUID.randomUUID()}").apply { mkdirs() }
+        try {
+            File(directory, "index.js").writeText("""globalThis.sourcePlugin = {
+                'catalog.track': function(p) {
+                    return {result:{trackId:p.trackId,title:p.trackId},storage:{session:'catalog'}};
+                },
+                'feature.invoke': function(p) {
+                    if (p.action === 'browser' && !p.parameters['${'$'}continuation']) {
+                        return {hostEffect:{type:'web.auth',parameters:{}},continuation:{}};
+                    }
+                    return {result:{authenticated:true},storage:{session:p.action}};
+                }
+            };""")
+            for (declared in listOf(true, false)) {
+                val manifest = PluginManifest.parse("""{"id":"org.meilox.web-account-$declared","name":"Web account","author":"Tests",
+                    "version":"1","apiVersion":2,"capabilities":["catalog.track","account.get","feature.invoke"],
+                    "features":{"login":["webLogin","browser"]},"sessionKeys":${if (declared) """["session"]""" else "[]"},
+                    "permissions":{"storage":true,"network":["example.com"],"effects":["web.auth"]}}""")
+                var storage = mapOf("session" to "initial")
+                val instance = ProviderInstanceId("script:${manifest.id}:default")
+                fun profile() = SourceWebProfiles.name(context, manifest.providerId, instance)
+                try {
+                    val provider = ScriptMusicProvider(manifest, directory, runtime, true, emptyMap(), { true },
+                        { emptyMap() }, { storage }, { storage = it.toMap() }, { fail("Valid fixture must stay enabled") }, 0,
+                        retireWebSession = { SourceWebProfiles.retire(context, manifest.providerId, instance) })
+                    val initial = profile()
+                    provider.getTrack(TrackRef(manifest.providerId, "one"))
+                    val catalog = profile()
+                    assertNotEquals(initial, catalog)
+                    provider.getTrack(TrackRef(manifest.providerId, "two"))
+                    assertEquals(catalog, profile())
+
+                    provider.invokeFeature("login", "webLogin", JsonObject())
+                    val native = profile()
+                    assertNotEquals(catalog, native)
+                    val registry = ProviderRegistry(listOf(provider))
+                    val executor = com.ljyh.mei.source.core.SourceFeatureExecutor(com.ljyh.mei.source.core.SourceRouter(registry))
+                    val login = executor.execute(provider.id, "login", "browser", allowSessionChange = true,
+                        handler = SourceHostEffectHandler { effect, _ ->
+                            assertEquals("web.auth", effect.type)
+                            SourceHostEffectResult.Success(JsonObject())
+                        })
+                    assertTrue(login.asJsonObject.get("authenticated").asBoolean)
+                    assertEquals("browser", storage["session"])
+                    assertEquals(native, profile())
+                    try {
+                        executor.execute(provider.id, "login", "browser", allowSessionChange = true,
+                            handler = SourceHostEffectHandler { _, _ ->
+                                val browserProfile = profile()
+                                provider.invokeFeature("login", "webLogin", JsonObject())
+                                SourceHostEffectResult.Success(JsonObject()) {
+                                    if (!SourceWebProfiles.active(context, browserProfile)) throw CancellationException()
+                                }
+                            })
+                        fail("A completed browser request cannot reinstate a retired session")
+                    } catch (_: CancellationException) { }
+                    assertEquals("webLogin", storage["session"])
+                } finally { SourceWebProfiles.retire(context, manifest.providerId, instance) }
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test
+    fun migratedNetEaseAccountStaysSignedOutAfterEditingDeviceConfiguration() = runBlocking {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val runtime = ScriptRuntime(base)
+        assumeTrue(runtime.supported)
+        val root = File(base.cacheDir, "account-upgrade-${java.util.UUID.randomUUID()}").apply { mkdirs() }
+        val context = object : android.content.ContextWrapper(base) {
+            override fun getFilesDir() = File(root, "files").apply { mkdirs() }
+            override fun getCacheDir() = File(root, "cache").apply { mkdirs() }
+            override fun getNoBackupFilesDir() = File(root, "private").apply { mkdirs() }
+        }
+        try {
+            val secrets = PluginSecretStore(context)
+            val id = BundledSourceProvisioner.NETEASE_ID
+            secrets.write(id, "config", mapOf("cookie" to "MUSIC_U=fixture-account", "sessionType" to "web"))
+            val archive = File(root, "netease.meisource")
+            base.assets.open("music-sources/netease.meisource").use { input ->
+                archive.outputStream().use { input.copyTo(it) }
+            }
+            val registry = ProviderRegistry(emptyList())
+            val manager = ScriptPluginManager(context, registry, runtime)
+            manager.install(manager.inspect(Uri.fromFile(archive)), approved = true)
+            fun source() = registry.requireProvider(ProviderIds.NETEASE) as ScriptMusicProvider
+            suspend fun authenticated() = source().invokeFeature("login", "sessionState", JsonObject())
+                .asJsonObject.get("authenticated").asBoolean
+            assertTrue(authenticated())
+            assertFalse("cookie" in secrets.read(id, "config"))
+            manager.configure(id, mapOf("deviceId" to "first-device"))
+            assertTrue(authenticated())
+            val profile = SourceWebProfiles.name(context, source().id, source().instanceId)
+            assertTrue(source().invokeFeature("login", "logout", JsonObject()).asBoolean)
+            assertFalse(SourceWebProfiles.active(context, profile))
+            manager.configure(id, mapOf("deviceId" to "second-device"))
+            assertFalse(authenticated())
+            assertEquals("", secrets.read(id, "storage")["cookie"])
+
+            manager.configure(id, mapOf("deviceId" to "second-device", "cookie" to "MUSIC_U=another-account"))
+            val owner = source()
+            val fallbackProfile = SourceWebProfiles.name(context, owner.id, owner.instanceId)
+            manager.clearSession(owner, owner.accountRevision.value)
+            assertFalse(authenticated())
+            assertFalse(SourceWebProfiles.active(context, fallbackProfile))
+            assertEquals(mapOf("deviceId" to "second-device"), manager.configuration(id))
+        } finally { root.deleteRecursively() }
     }
 
     @Test

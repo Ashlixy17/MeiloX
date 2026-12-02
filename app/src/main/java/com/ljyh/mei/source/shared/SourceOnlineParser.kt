@@ -30,7 +30,7 @@ internal class SourceOnlineParser(val providerId: String, private val instanceId
         p.optionalInt("playlistSubscribedCount"), p.optional("artistId"), p.featureBoolean("hasVerifiedIdentity"), providerId, instanceId,
     ) }
     fun detail(value: JsonElement): OnlineAccountDetail = value.featureObject().let {
-        OnlineAccountDetail(profile(it.get("profile") ?: invalidFeature()), it.int("level"), it.optionalInt("listenSongs"), it.optionalInt("createDays"))
+        OnlineAccountDetail(profile(it.get("profile") ?: invalidFeature()), it.optionalInt("level"), it.optionalInt("listenSongs"), it.optionalInt("createDays"))
     }
     fun playlist(value: JsonElement): OnlineAccountPlaylist = value.featureObject().let {
         OnlineAccountPlaylist(it.text("id"), it.text("name"), it.optional("coverUrl"), it.int("trackCount"), it.optional("creatorId"), it.optional("creatorName"), providerId)

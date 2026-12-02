@@ -51,6 +51,7 @@ jobs:
           gradle-version: current
           arguments: >-
             testDebugUnitTest
+            :app:lintRelease
             assembleRelease
             -Pglasmio.source=true
             -Pmei.buildCommitSha=${{ github.sha }}
@@ -83,7 +84,10 @@ jobs:
           release_date="$(TZ=Asia/Hong_Kong date +%y%m%d)"
           echo "artifact_name=MeiloX-${version_name}-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}.apk" >> "$GITHUB_OUTPUT"
           echo "release_name=${release_date}_${version_name}" >> "$GITHUB_OUTPUT"
-          echo "tag_name=${version_name}" >> "$GITHUB_OUTPUT"
+          # Older stable clients treat numeric prerelease tags as available stable updates.
+          tag_name="$version_name"
+          if [[ "$version_name" == *-* ]]; then tag_name="rc-$version_name"; fi
+          echo "tag_name=${tag_name}" >> "$GITHUB_OUTPUT"
 
       - name: Prepare APK
         env:
@@ -145,7 +149,7 @@ jobs:
           body: ${{ steps.release_notes.outputs.body }}
           commit: ${{ github.sha }}
           generateReleaseNotes: true
-          makeLatest: true
+          makeLatest: ${{ !contains(needs.build.outputs.tag_name, '-') }}
           name: ${{ needs.build.outputs.release_name }}
           prerelease: ${{ contains(needs.build.outputs.tag_name, '-') }}
           tag: ${{ needs.build.outputs.tag_name }}
@@ -157,7 +161,7 @@ jobs:
     runs-on: ubuntu-latest
     concurrency:
       group: meilox-rolling-prerelease
-      cancel-in-progress: true
+      queue: max
     permissions:
       contents: write
     steps:
@@ -168,31 +172,29 @@ jobs:
           path: prerelease-artifact
           skip-decompress: true
 
-      - name: Remove previous prereleases and tags
+      - name: Check that this build is still at the head of main
+        id: rolling
         env:
           GH_TOKEN: ${{ github.token }}
-          PRE_RELEASE_TAG: prerelease
-        shell: bash
+        run: |
+          head_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$GITHUB_SHA" == "$head_sha" ]]; then echo "publish=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Move rolling tag to the built commit
+        if: steps.rolling.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-
-          prerelease_tags="$(
-            gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-              --jq '.[] | select(.prerelease == true) | .tag_name'
-          )"
-          while IFS= read -r tag; do
-            [[ -z "$tag" ]] && continue
-            gh release delete "$tag" \
-              --repo "$GITHUB_REPOSITORY" \
-              --yes \
-              --cleanup-tag || true
-          done <<< "$prerelease_tags"
-
-          # A previous run may have left the fixed tag without a release.
-          gh api --method DELETE \
-            "repos/${GITHUB_REPOSITORY}/git/refs/tags/${PRE_RELEASE_TAG}" || true
+          exists=$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/prerelease" \
+            --jq 'any(.[]; .ref == "refs/tags/prerelease")')
+          if [[ "$exists" == true ]]; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/prerelease" \
+              -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          fi
 
       - name: Publish rolling prerelease
+        if: steps.rolling.outputs.publish == 'true'
         uses: ncipollo/release-action@v1
         with:
           artifacts: prerelease-artifact/${{ needs.build.outputs.artifact_name }}

@@ -1,21 +1,28 @@
 package com.ljyh.mei.source.platform
 
+import android.content.Context
 import android.os.Looper
 import androidx.webkit.Profile
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import com.ljyh.mei.source.api.ProviderInstanceId
 import com.ljyh.mei.source.api.SourceAccount
 import com.ljyh.mei.source.api.SourceEffectScope
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.api.SourceHostEffect
 import com.ljyh.mei.source.api.SourceHostEffectResult
+import com.ljyh.mei.source.script.BundledSourceProvisioner
 import com.ljyh.mei.source.script.ScriptNetworkPolicy
+import java.io.File
 import java.net.URI
+import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -28,54 +35,107 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-private val sourceWebSessionProfileName = Regex("meilox-source-session-[0-9a-f]{64}")
-private val sourceWebTemporaryProfileName = Regex("meilox-source-tmp-[0-9a-f]{64}")
-private var sourceWebProfilesPruned = false
+private val legacyWebProfile = Regex("meilox-source-(?:session|tmp)-[0-9a-f]{64}")
+private val currentWebProfile = Regex("meilox-source-web-([0-9a-f]{64})-([0-9a-f-]{36})")
+private val loginWebProfile = Regex("meilox-source-login-[0-9a-f-]{36}")
 private val sourceWebCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+private var sourceWebProfilesPruned = false
 
-/** Delete only one-shot temporary records before the first source profile is loaded this process. */
-internal fun createSourceWebProfile(name: String): Profile {
+/** An unlinked profile can never be reopened, even when WebView defers its physical deletion. */
+internal object SourceWebProfiles {
+    private val requests = mutableSetOf<SourceWebRequest>()
+    private fun directory(context: Context) = File(context.noBackupFilesDir, "source-web-profiles")
+
+    private fun owner(providerId: String, instanceId: ProviderInstanceId): String =
+        MessageDigest.getInstance("SHA-256").digest("$providerId\n${instanceId.value}".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    @Synchronized fun name(context: Context, providerId: String, instanceId: ProviderInstanceId): String {
+        val key = owner(providerId, instanceId)
+        val directory = directory(context)
+        val file = File(directory, key)
+        val generation = if (file.isFile) file.readText() else {
+            check(directory.isDirectory || directory.mkdirs())
+            UUID.randomUUID().toString().also {
+                val temporary = File(directory, "$key.tmp")
+                temporary.writeText(it)
+                check(temporary.renameTo(file))
+            }
+        }
+        return "meilox-source-web-$key-$generation"
+    }
+
+    @Synchronized internal fun active(context: Context, name: String): Boolean {
+        val parts = currentWebProfile.matchEntire(name) ?: return false
+        val file = File(directory(context), parts.groupValues[1])
+        return file.isFile && file.readText() == parts.groupValues[2]
+    }
+
+    @Synchronized fun attach(context: Context, request: SourceWebRequest) {
+        if (!active(context, request.profileName)) throw CancellationException("Source web session ended")
+        requests.add(request)
+    }
+
+    @Synchronized fun detach(request: SourceWebRequest) {
+        requests.remove(request)
+    }
+
+    @Synchronized fun retire(context: Context, providerId: String, instanceId: ProviderInstanceId) {
+        val key = owner(providerId, instanceId)
+        val file = File(directory(context), key)
+        val current = if (file.isFile) {
+            val generation = file.readText()
+            check(file.delete())
+            "meilox-source-web-$key-$generation"
+        } else null
+        requests.filter { it.profileName == current }.forEach { it.result.cancel() }
+        // Only touch records belonging to this source. A loaded profile may need the next process.
+        sourceWebCleanupScope.launch(Dispatchers.Main) {
+            runCatching {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    val store = ProfileStore.getInstance()
+                    listOfNotNull(current, "meilox-source-session-$key").forEach { name ->
+                        if (name in store.allProfileNames) deleteWebProfile(store, name)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun deleteWebProfile(store: ProfileStore, name: String) {
+    try { store.deleteProfile(name) }
+    catch (_: IllegalStateException) {
+        // An attached WebView can hold a retired profile until shutdown. Drop its cookies now.
+        store.getProfile(name)?.let { profile ->
+            profile.cookieManager.removeAllCookies(null)
+            if (loginWebProfile.matches(name)) profile.webStorage.deleteAllData()
+        }
+    }
+}
+
+internal fun createSourceWebProfile(context: Context, name: String, browserProfileName: String = name): Profile {
     check(Looper.myLooper() == Looper.getMainLooper())
-    require(sourceWebSessionProfileName.matches(name) || sourceWebTemporaryProfileName.matches(name))
+    check(SourceWebProfiles.active(context, name)) { "Source web session ended" }
+    check(browserProfileName == name || loginWebProfile.matches(browserProfileName))
     val store = ProfileStore.getInstance()
     if (!sourceWebProfilesPruned) {
         sourceWebProfilesPruned = true
-        try {
-            store.allProfileNames.filter(sourceWebTemporaryProfileName::matches).forEach { previous ->
-                try { store.deleteProfile(previous) }
-                catch (error: Exception) {
-                    // An already loaded record stays isolated and can be removed next process.
-                    android.util.Log.w("SourceWebProfiles", "Profile retirement failed kind=${error.javaClass.name}")
-                }
-            }
-        } catch (error: Exception) {
-            android.util.Log.w("SourceWebProfiles", "Profile enumeration failed kind=${error.javaClass.name}")
-        }
+        store.allProfileNames.filter { previous ->
+            legacyWebProfile.matches(previous) || loginWebProfile.matches(previous) ||
+                currentWebProfile.matches(previous) && !SourceWebProfiles.active(context, previous)
+        }.forEach { previous -> runCatching { deleteWebProfile(store, previous) } }
     }
-    return store.getOrCreateProfile(name)
+    return store.getOrCreateProfile(browserProfileName)
 }
 
-/** Run after the WebView and transport close. Persistent session data is intentionally retained. */
-internal fun clearSourceWebProfile(profile: Profile, onCleared: (Boolean) -> Unit = {}) {
+/** Closing an ordinary page preserves cookies for the next page in the same source session. */
+internal fun flushSourceWebProfile(profile: Profile, onFlushed: (Boolean) -> Unit = {}) {
     check(Looper.myLooper() == Looper.getMainLooper())
-    require(sourceWebSessionProfileName.matches(profile.name) || sourceWebTemporaryProfileName.matches(profile.name))
     val cookies = profile.cookieManager
-    fun complete() {
-        // Disposal cancels the page's coroutine scope; cleanup belongs to the host instead.
-        sourceWebCleanupScope.launch {
-            val flushed = try { cookies.flush(); true }
-                catch (error: Exception) {
-                    android.util.Log.w("SourceWebProfiles", "Cookie flush failed kind=${error.javaClass.name}")
-                    false
-                }
-            withContext(Dispatchers.Main.immediate) { onCleared(flushed) }
-        }
-    }
-    try {
-        complete()
-    } catch (error: Exception) {
-        android.util.Log.w("SourceWebProfiles", "Profile close failed kind=${error.javaClass.name}")
-        onCleared(false)
+    sourceWebCleanupScope.launch {
+        val flushed = runCatching { cookies.flush() }.isSuccess
+        withContext(Dispatchers.Main.immediate) { onFlushed(flushed) }
     }
 }
 
@@ -97,7 +157,7 @@ class SourceWebNavigation(val feature: String, val action: String, val parameter
 }
 
 /** One instance belongs to one screen; its composable host must be mounted by that screen. */
-class SourceWebEffects {
+class SourceWebEffects(private val context: Context) {
     private val mutex = Mutex()
     private val mutablePending = MutableStateFlow<SourceWebRequest?>(null)
     val pending: StateFlow<SourceWebRequest?> = mutablePending.asStateFlow()
@@ -121,15 +181,28 @@ class SourceWebEffects {
             !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return@withLock unsupported()
         val recipe = SourceWebRecipe.parse(effect, owner)
         if (owner.account != null && owner.account.ref.instanceId != scope.instanceId) denied()
-        val request = SourceWebRequest(recipe, scope, owner)
+        val profileName = withContext(Dispatchers.IO) {
+            scope.ensureCurrent()
+            SourceWebProfiles.name(context, scope.providerId, scope.instanceId)
+        }
+        val request = SourceWebRequest(recipe, scope, owner, profileName)
+        SourceWebProfiles.attach(context, request)
         try {
             withContext(Dispatchers.Main.immediate) {
                 check(mutablePending.value == null)
                 scope.ensureCurrent()
+                if (!request.isActive) throw CancellationException("Source web session ended")
                 mutablePending.value = request
             }
-            request.result.await().also { scope.ensureCurrent() }
+            val outcome = request.result.await()
+            scope.ensureCurrent()
+            if (outcome is SourceHostEffectResult.Success && recipe.auth) {
+                SourceHostEffectResult.Success(outcome.result) {
+                    if (!SourceWebProfiles.active(context, profileName)) throw CancellationException("Source web session ended")
+                }
+            } else outcome
         } finally {
+            SourceWebProfiles.detach(request)
             withContext(NonCancellable + Dispatchers.Main.immediate) {
                 request.dispose()
                 if (mutablePending.value === request) mutablePending.value = null
@@ -143,8 +216,18 @@ class SourceWebEffects {
 class SourceWebRequest internal constructor(
     internal val recipe: SourceWebRecipe,
     internal val scope: SourceEffectScope,
-    internal val owner: SourceWebOwner,
+    owner: SourceWebOwner,
+    internal val profileName: String,
 ) {
+    internal val browserProfileName = if (recipe.auth && BundledSourceProvisioner.isNeteaseWebLogin(
+            scope.providerId, scope.instanceId, scope.feature, scope.action)) {
+        "meilox-source-login-${UUID.randomUUID()}"
+    } else profileName
+    // The login attempt starts with neither the previous account's cookies nor its bridge identity.
+    internal val owner = if (browserProfileName == profileName) owner else SourceWebOwner(
+        approvedDomains = owner.approvedDomains, sdkNamespace = owner.sdkNamespace, features = owner.features,
+        navigate = owner.navigate, login = owner.login,
+    )
     internal val result = CompletableDeferred<SourceHostEffectResult>()
     private val disposed = AtomicBoolean(false)
     private var release: (() -> Unit)? = null
@@ -164,9 +247,15 @@ class SourceWebRequest internal constructor(
     internal fun dispose() {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (disposed.compareAndSet(false, true)) {
-            release?.invoke()
-            release = null
-            result.cancel()
+            try {
+                release?.invoke()
+            } finally {
+                release = null
+                if (browserProfileName != profileName) runCatching {
+                    deleteWebProfile(ProfileStore.getInstance(), browserProfileName)
+                }
+                result.cancel()
+            }
         }
     }
 
@@ -179,6 +268,7 @@ internal class SourceWebRecipe(
     val userAgentSuffix: String?,
     val clientAppVersion: String?,
     val auth: Boolean,
+    private val allowEmptyCookies: Boolean,
     val domains: Set<String>,
     val pageDomains: Set<String>,
     val cookieHosts: Set<String>,
@@ -186,6 +276,9 @@ internal class SourceWebRecipe(
     val bridgeAliases: Map<String, String>,
     val mappings: List<SourceWebUrlMapping>,
 ) {
+    fun acceptsCookieResult(result: JsonObject): Boolean =
+        !auth || result.getAsJsonObject("cookies")?.let { it.size() > 0 || allowEmptyCookies } == true
+
     fun checkedUrl(value: String, base: String? = null): String = checkedResolvedUrl(value, base, requireGrantedHost = true)
 
     fun checkedRedirectUrl(value: String, base: String? = null): String =
@@ -231,6 +324,10 @@ internal class SourceWebRecipe(
             if (cookieHosts.any { !ScriptNetworkPolicy.isHostAllowed(it, requested) }) denied()
             val names = params.stringSet("cookieNames", 32)
             if (names.any { !Regex("[A-Za-z0-9_.-]{1,80}").matches(it) } || effect.type == "web.auth" && names.isEmpty()) denied()
+            val allowEmptyCookies = effect.type == "web.auth" && params.get("allowEmptyCookies")?.let {
+                if (!it.isJsonPrimitive || !it.asJsonPrimitive.isBoolean) denied()
+                it.asBoolean
+            } == true
             val aliases = params.get("bridgeAliases")?.let { element ->
                 if (!element.isJsonObject || element.asJsonObject.size() > 64) denied()
                 element.asJsonObject.entrySet().associate { (name, value) ->
@@ -249,7 +346,7 @@ internal class SourceWebRecipe(
                 if (!Regex("[A-Za-z0-9][A-Za-z0-9.+_-]*").matches(version)) denied()
             }
             return SourceWebRecipe(params.string("url"), params.optionalString("title", 200).orEmpty(),
-                userAgentSuffix, clientAppVersion, effect.type == "web.auth",
+                userAgentSuffix, clientAppVersion, effect.type == "web.auth", allowEmptyCookies,
                 approved, requested, cookieHosts, names, aliases, mappings).also { it.checkedPageUrl(it.url) }
         }
     }
