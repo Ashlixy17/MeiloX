@@ -198,7 +198,7 @@ fun AccountDevicesScreen(
                 if (device != null) viewModel.removeDevice(device, captcha)
                 else if (application != null) viewModel.revoke(application)
                 pendingDevice = null; pendingApp = null; showCaptcha = false; captcha = ""
-                Toast.makeText(context, context.getString(R.string.account_action_complete), Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, R.string.account_action_complete, Toast.LENGTH_SHORT).show()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
                 if (device != null && failure is SourceException && failure.code == SourceErrorCode.VERIFICATION_REQUIRED) showCaptcha = true

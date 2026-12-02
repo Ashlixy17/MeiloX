@@ -37,7 +37,7 @@ internal fun sourceContentSupported(ref: ContentRef, providers: List<MusicProvid
 internal fun SourceTrackActionMessage(viewModel: SourceContentViewModel) {
     val message by viewModel.message.collectAsState()
     GlasmioAlertDialog(visible = message != null, onDismissRequest = viewModel::dismissMessage,
-        title = "操作失败", message = message?.let(::sourceErrorMessage).orEmpty(),
+        title = "操作失败", message = message?.let { sourceErrorMessage(it) }.orEmpty(),
         buttons = listOf(GlasmioAlertButtonSpec("好", onClick = viewModel::dismissMessage)))
 }
 

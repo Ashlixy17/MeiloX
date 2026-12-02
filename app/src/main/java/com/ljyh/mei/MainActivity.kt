@@ -152,6 +152,7 @@ import io.github.neoruaa.glasmio.scaffold.rememberGlasmioAdaptiveNavigationState
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationOperation
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationPhase
 import com.ljyh.mei.ui.navigation.MeiloXPageHeaders
+import com.ljyh.mei.ui.navigation.MeiloXVerticalScrollBar
 import com.ljyh.mei.ui.navigation.MeiloXPageEntry
 import com.ljyh.mei.ui.navigation.rememberMeiloXNavigationScrollState
 import com.ljyh.mei.ui.navigation.allowsBottomNavigation
@@ -1226,33 +1227,37 @@ class MainActivity : ComponentActivity() {
                                         if (focusState.isFocused && navController.selectedTab != Screen.Search.route) openSearchTab(false)
                                     },
                                 )
-                                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                                    navigationItems.forEach { item ->
-                                        GlasmioSidebarRow(
-                                            title = stringResource(item.labelRes),
-                                            symbol = item.symbol,
-                                            selected = selectedLibraryPage == null && !active && item == selectedNavigationItem,
-                                            onClick = { selectNavigationItem(item) },
+                                val sidebarScrollState = rememberScrollState()
+                                Box(Modifier.weight(1f).fillMaxWidth()) {
+                                    Column(Modifier.fillMaxSize().verticalScroll(sidebarScrollState)) {
+                                        navigationItems.forEach { item ->
+                                            GlasmioSidebarRow(
+                                                title = stringResource(item.labelRes),
+                                                symbol = item.symbol,
+                                                selected = selectedLibraryPage == null && !active && item == selectedNavigationItem,
+                                                onClick = { selectNavigationItem(item) },
+                                            )
+                                        }
+                                        GlasmioSidebarSectionHeader(
+                                            title = stringResource(R.string.app_tab_library),
+                                            expanded = sidebarLibraryExpanded,
+                                            onExpandedChange = { sidebarLibraryExpanded = it },
                                         )
+                                        if (sidebarLibraryExpanded) sidebarLibraryPages.forEach { page ->
+                                            GlasmioSidebarRow(
+                                                title = stringResource(page.titleRes),
+                                                symbol = page.symbol,
+                                                selected = page == selectedLibraryPage,
+                                                onClick = {
+                                                    focusManager.clearFocus()
+                                                    val tab = if (Index.Library in navigationItems) Index.Library else Index.Home
+                                                    setLastSelectedTab(tab.name)
+                                                    navController.selectTabPage(tab.route, "${Screen.LibraryCategory.route}/${page.name}")
+                                                },
+                                            )
+                                        }
                                     }
-                                    GlasmioSidebarSectionHeader(
-                                        title = stringResource(R.string.app_tab_library),
-                                        expanded = sidebarLibraryExpanded,
-                                        onExpandedChange = { sidebarLibraryExpanded = it },
-                                    )
-                                    if (sidebarLibraryExpanded) sidebarLibraryPages.forEach { page ->
-                                        GlasmioSidebarRow(
-                                            title = stringResource(page.titleRes),
-                                            symbol = page.symbol,
-                                            selected = page == selectedLibraryPage,
-                                            onClick = {
-                                                focusManager.clearFocus()
-                                                val tab = if (Index.Library in navigationItems) Index.Library else Index.Home
-                                                setLastSelectedTab(tab.name)
-                                                navController.selectTabPage(tab.route, "${Screen.LibraryCategory.route}/${page.name}")
-                                            },
-                                        )
-                                    }
+                                    MeiloXVerticalScrollBar(sidebarScrollState, Modifier.align(Alignment.CenterEnd))
                                 }
                             }
                         },

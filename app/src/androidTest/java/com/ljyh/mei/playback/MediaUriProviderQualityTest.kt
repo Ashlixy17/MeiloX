@@ -403,8 +403,10 @@ class MediaUriProviderQualityTest {
             calls.incrementAndGet()
             source(request.level, "new-source")
         }
-        val cachedKey = playbackCacheKey("1", "jymaster", "cached-source", 12345)
-        provider.rememberCachedSource("1", "jymaster", cachedKey, Uri.parse("https://example.test/cached"))
+        val resolved = provider.resolveMediaSource("1", "jymaster")
+        val cachedKey = checkNotNull(resolved.cacheKey)
+        provider.clearQualityState()
+        provider.rememberCachedSource("1", "jymaster", cachedKey, resolved.uri)
 
         assertEquals(listOf(MusicQuality.JYMASTER), provider.getAvailableMusicQualities("1", true))
         assertTrue(provider.rejectCurrentSource("1"))
@@ -413,7 +415,7 @@ class MediaUriProviderQualityTest {
         assertEquals(null, provider.resolvedMediaSource("1"))
         assertFalse(provider.isRejectedCachedSource("1", cachedKey))
         provider.resolveMediaSource("1", "jymaster")
-        assertEquals(1, calls.get())
+        assertEquals(2, calls.get())
     }
 
     @Test
@@ -587,15 +589,24 @@ class MediaUriProviderQualityTest {
     }
 
     @Test
-    fun downloadMenuDoesNotSeedUnverifiedPlayingQuality() = runBlocking {
+    fun cachedPlaybackWithoutOriginalRecordingProvenanceDoesNotAddMenuOptions() = runBlocking {
         val provider = provider(catalog = "{}") { error("No catalog candidate should be queried") }
-        provider.rememberCachedSource(
-            "1", "jymaster", playbackCacheKey("1", "jymaster", "saved-source", 12345),
-            Uri.parse("https://example.test/saved-source"),
+        val origin = TrackRef(ProviderIds.NETEASE, "1")
+        val resource = AudioResource("https://example.test/saved-source", "jymaster", contentId = "saved-source")
+        val keys = listOf(
+            playbackCacheKey("1", resource.quality, resource.contentId, resource.contentLength),
+            resolvedPlaybackCacheKey(PlaybackResolution(origin, TrackRef("fixture", "1"), "fixture",
+                ProviderInstanceId("fixture"), resource, emptyList())),
+            resolvedPlaybackCacheKey(PlaybackResolution(origin, origin.copy(trackId = "2"), origin.providerId,
+                ProviderInstanceId(origin.providerId), resource, emptyList())),
         )
-
-        assertTrue(provider.getAvailableDownloadQualities("1").isEmpty())
-        assertEquals(listOf(MusicQuality.JYMASTER), provider.getAvailableMusicQualities("1", true))
+        for (key in keys) {
+            provider.clearQualityState()
+            provider.rememberCachedSource("1", resource.quality, key, Uri.parse(resource.uri))
+            assertEquals(resource.quality, provider.resolvedMediaSource("1")?.actualQuality)
+            assertTrue(provider.getAvailableMusicQualities("1", true).isEmpty())
+            assertTrue(provider.getAvailableDownloadQualities("1").isEmpty())
+        }
     }
 
     @Test
@@ -661,6 +672,25 @@ class MediaUriProviderQualityTest {
             provider.preferOnlineSource("1")
             provider.clearQualityState()
             assertEquals("Account reset must return to the intact local copy", local, provider.resolveMediaSource("1", "jymaster"))
+        }
+    }
+
+    @Test
+    fun removedDownloadsFallBackToTheirOnlineTrackForContentAndFileUris() = runBlocking {
+        for (useContentUri in listOf(true, false)) {
+            lateinit var resolver: MediaUriProvider
+            withLocalWave(useContentUri) { uri ->
+                val song = Song("1", "Removed download", emptyList(), "", "", 100,
+                    sourceType = SourceType.DOWNLOAD, path = uri.toString())
+                resolver = provider("{}", localSong = song) { request -> source(request.level, "replacement") }
+                assertEquals(uri, resolver.resolveMediaUri("1", "standard"))
+            }
+            // The fixture deleted the file without updating its download record.
+            assertFalse(resolver.hasLocalSource("1"))
+            assertEquals(null, resolver.getLocalPlaybackInfo("1"))
+            val online = resolver.resolveMediaSource("1", "standard")
+            assertEquals("https://example.test/replacement", online.uri.toString())
+            assertEquals(TrackRef(ProviderIds.NETEASE, "1"), online.resolution?.resolvedTrackRef)
         }
     }
 

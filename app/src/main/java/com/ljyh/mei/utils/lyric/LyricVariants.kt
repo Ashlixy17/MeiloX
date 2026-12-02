@@ -1,5 +1,6 @@
 package com.ljyh.mei.utils.lyric
 
+import com.ljyh.mei.data.model.availableLrc
 import com.ljyh.mei.ui.model.LyricData
 import com.ljyh.mei.ui.model.LyricSource
 import com.ljyh.mei.ui.model.LyricSourceData
@@ -30,7 +31,7 @@ internal fun buildLyricVariants(
                 )
             }
         }
-        lyric.lrc?.lyric?.takeIf(String::isNotBlank)?.let { lrc ->
+        lyric.availableLrc?.takeIf(String::isNotBlank)?.let { lrc ->
             addVersion(LyricSource.NetEaseCloudMusic, false) {
                 attachPhonetics(LRCParser.parse(lrc, lyric.tlyric?.lyric), lyric.romalrc?.lyric)
             }

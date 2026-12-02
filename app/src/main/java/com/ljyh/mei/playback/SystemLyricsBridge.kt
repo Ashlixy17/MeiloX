@@ -38,7 +38,7 @@ internal class SystemLyricsBridge(
 ) : Player.Listener {
     private val colorOsPublisher = ColorOsLyricsPublisher(context, session)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val superLyricPublisher = SuperLyricPublisher(player)
+    private val superLyricPublisher = SuperLyricPublisher(player, scope)
     private var provider: LyriconProvider? = null
     private var enabled = false
     private var bluetoothLyricsEnabled = false
@@ -111,6 +111,7 @@ internal class SystemLyricsBridge(
         }
         if (events.containsAny(
                 Player.EVENT_MEDIA_ITEM_TRANSITION,
+                Player.EVENT_TIMELINE_CHANGED,
                 Player.EVENT_POSITION_DISCONTINUITY,
                 Player.EVENT_IS_PLAYING_CHANGED,
                 Player.EVENT_PLAYBACK_STATE_CHANGED,

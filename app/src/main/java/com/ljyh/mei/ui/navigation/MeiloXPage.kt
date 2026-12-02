@@ -8,6 +8,7 @@ import android.os.Build
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -210,6 +211,7 @@ fun MeiloXPinnedPage(
     topBarBlurProgressProvider: (() -> Float)? = null,
     backgroundBrush: Brush? = null,
     background: (@Composable BoxScope.() -> Unit)? = null,
+    scrollBarState: ScrollableState? = null,
     content: @Composable BoxScope.(PaddingValues) -> Unit,
 ) {
     val header = LocalMeiloXPageHeader.current
@@ -277,6 +279,10 @@ fun MeiloXPinnedPage(
             header.spec = spec
         }
     }
+    val pageContent: @Composable BoxScope.(PaddingValues) -> Unit = { padding ->
+        content(padding)
+        if (scrollBarState != null) PageScrollBar(scrollBarState, padding)
+    }
     if (header == null && actionSearch == null) {
         // Standalone previews and isolated component tests keep a local toolbar.
         GlasmioPinnedPage(
@@ -300,7 +306,7 @@ fun MeiloXPinnedPage(
             backgroundBrush = backgroundBrush,
             background = background, content = { padding ->
                 val extra = LocalMeiloXSearchTopPadding.current
-                content(PaddingValues(start = padding.calculateStartPadding(LocalLayoutDirection.current),
+                pageContent(PaddingValues(start = padding.calculateStartPadding(LocalLayoutDirection.current),
                     top = padding.calculateTopPadding() + extra,
                     end = padding.calculateEndPadding(LocalLayoutDirection.current),
                     bottom = padding.calculateBottomPadding()))
@@ -326,7 +332,7 @@ fun MeiloXPinnedPage(
             modifier = modifier,
             backgroundColor = backgroundColor ?: colors.groupedBackground,
             backgroundBrush = backgroundBrush, background = background,
-            content = content,
+            content = pageContent,
         )
     }
     if (header == null) {
@@ -342,6 +348,17 @@ fun MeiloXPinnedPage(
     } else {
         body()
     }
+}
+
+@Composable
+private fun BoxScope.PageScrollBar(state: ScrollableState, contentPadding: PaddingValues) {
+    val trackPadding = remember(contentPadding) {
+        object : PaddingValues by PaddingValues(0.dp) {
+            override fun calculateTopPadding() = contentPadding.calculateTopPadding()
+            override fun calculateBottomPadding() = contentPadding.calculateBottomPadding()
+        }
+    }
+    MeiloXVerticalScrollBar(state, Modifier.align(Alignment.CenterEnd), trackPadding)
 }
 
 /** The same page chrome remains available while a retained route reconnects to its service. */
@@ -519,5 +536,6 @@ fun MeiloXPinnedListPage(
                 listContent(true)
             }
         }
+        PageScrollBar(listState, listPadding)
     }
 }

@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.component
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
@@ -30,6 +31,7 @@ import com.ljyh.mei.ui.navigation.meiloxHeaderAction
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderAction
 import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.SourceErrorCode
+import com.ljyh.mei.ui.screen.account.accountDestinations
 import com.ljyh.mei.ui.screen.source.SourceProfileState
 import com.ljyh.mei.ui.screen.source.SourceProfileViewModel
 import com.ljyh.mei.ui.screen.source.LibraryShareArtwork
@@ -49,7 +51,7 @@ internal fun globalProfileHeaderAction(shareContent: LibraryShareContent?): Glas
     return meiloxHeaderAction(
         key = "account",
         visualKey = listOf(profile.providerId, profile.account?.ref, profile.account?.avatarUrl),
-        contentDescription = profile.account?.displayName ?: profile.providerName.ifBlank { "账号" },
+        contentDescription = profile.account?.displayName ?: profile.providerName.ifBlank { stringResource(R.string.settings_account) },
         enabled = profile.providerId.isNotBlank() && profile.providerId != ProviderIds.LOCAL,
         onClick = sourceProfileClick(sourceViewModel, profile.providerId),
         overflowSystemName = "person.crop.circle",
@@ -99,7 +101,8 @@ internal fun sourceProfileClick(viewModel: SourceProfileViewModel, providerId: S
 }
 
 internal fun sourceProfileFeatureScreen(profile: SourceProfileState): Screen? = when {
-    profile.account != null && "account/home" in profile.featureRoutes -> Screen.AccountHome
+    profile.account != null && Screen.AccountHome in
+        accountDestinations(profile.providerId, profile.featureRoutes, profile.features) -> Screen.AccountHome
     profile.account == null && !profile.loading &&
         (profile.error == null || profile.error == SourceErrorCode.AUTH_REQUIRED || profile.error == SourceErrorCode.AUTH_EXPIRED) &&
         "account/login" in profile.featureRoutes &&

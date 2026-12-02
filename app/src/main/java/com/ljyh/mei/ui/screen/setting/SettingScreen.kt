@@ -1,6 +1,9 @@
 package com.ljyh.mei.ui.screen.setting
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalPointerSlopOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -27,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -44,6 +48,7 @@ import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.data.network.NeteaseSessionType
+import com.ljyh.mei.ui.screen.account.accountDestinations
 import com.ljyh.mei.ui.screen.account.rememberNeteaseSessionType
 import androidx.compose.ui.draw.alpha
 
@@ -62,6 +67,14 @@ fun SettingScreen(
     MeiloXPinnedListPage(
         title = stringResource(R.string.settings),
         bottomPadding = insets.calculateBottomPadding(),
+        // A horizontal drag can stay inside a wide row until release. Cancel that tap on
+        // the settings root, leaving vertical scrolling and detail-page back gestures to their owners.
+        modifier = Modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                awaitHorizontalPointerSlopOrCancellation(down.id, down.type) { change, _ -> change.consume() }
+            }
+        },
         actions = { listOf(globalProfileHeaderAction()) },
     ) {
         if ("accountProfile" in profile.features["account"].orEmpty()) {
@@ -118,11 +131,10 @@ private fun SourceSettingsAccountGroup(profile: com.ljyh.mei.ui.screen.source.So
         if (profile.account == null) {
             SettingsEntry(profile.providerName, "person.crop.circle", false, openAccount)
         } else {
-            SettingsEntry(profile.account.displayName.ifBlank { stringResource(R.string.account_home) }, "person.crop.circle", false) {
-                open(Screen.AccountHome)
-            }
-            if ("musician" in profile.features["security"].orEmpty()) SettingsEntry(stringResource(R.string.netease_musician), "mic") { open(Screen.NeteaseMusician) }
-            if ("account/security" in profile.featureRoutes) SettingsEntry(stringResource(R.string.account_security), "shield") { open(Screen.AccountSecurity) }
+            val destinations = accountDestinations(profile.providerId, profile.featureRoutes, profile.features)
+            SettingsEntry(profile.account.displayName.ifBlank { stringResource(R.string.account_home) }, "person.crop.circle", false, openAccount)
+            if (Screen.NeteaseMusician in destinations) SettingsEntry(stringResource(R.string.netease_musician), "mic") { open(Screen.NeteaseMusician) }
+            if (Screen.AccountSecurity in destinations) SettingsEntry(stringResource(R.string.account_security), "shield") { open(Screen.AccountSecurity) }
             if ((sessionType == NeteaseSessionType.Mobile || sessionType == NeteaseSessionType.Web) &&
                 "preparePcQrLoginSecurity" in profile.features["login"].orEmpty()) {
                 val canAuthorize = sessionType == NeteaseSessionType.Mobile

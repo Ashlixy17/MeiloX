@@ -25,6 +25,9 @@ interface SongDao {
     @Query("SELECT * FROM song WHERE path = :path LIMIT 1")
     suspend fun getByPath(path: String): Song?
 
+    @Query("SELECT EXISTS(SELECT 1 FROM song WHERE path = :path AND id != :id)")
+    suspend fun hasOtherSongAtPath(id: String, path: String): Boolean
+
     @Query("SELECT * FROM song WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): Song?
 

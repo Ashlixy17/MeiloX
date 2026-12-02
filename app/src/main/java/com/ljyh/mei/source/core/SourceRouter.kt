@@ -1,6 +1,7 @@
 package com.ljyh.mei.source.core
 
 import com.ljyh.mei.source.api.*
+import com.ljyh.mei.source.local.LocalProvider
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -68,6 +69,7 @@ class SourceRouter @Inject constructor(
     suspend fun search(providerId: String, query: String, type: ContentType, page: PageRequest = PageRequest()): SourcePage<SourceItem> {
         val provider = readyProvider(providerId)
         if (type !in searchTypes(providerId)) unsupported()
+        if (provider is LocalProvider && type == ContentType.TRACK) return provider.searchLibrary(query, page)
         val result: SourcePage<SourceItem> = if (provider is TypedSearchCapability) provider.search(query, type, page)
             else if (type == ContentType.TRACK) search(providerId, query, page).let {
                 SourcePage<SourceItem>(it.items.map { track -> SourceItem.TrackItem(track) }, it.hasMore, it.nextCursor)

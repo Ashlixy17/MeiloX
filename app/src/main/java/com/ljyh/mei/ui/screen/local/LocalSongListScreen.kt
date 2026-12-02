@@ -160,6 +160,7 @@ fun LocalSongListScreen(
         }
         MeiloXPinnedPage(
             title = title,
+            scrollBarState = lazyListState,
             collapseProgress = topBarCollapseProgress,
             topBarBlurProgress = topBarBlurProgress,
             onNavigateBack = navController::navigateUp,

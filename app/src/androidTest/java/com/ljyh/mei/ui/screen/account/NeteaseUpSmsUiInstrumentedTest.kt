@@ -31,7 +31,8 @@ import com.ljyh.mei.source.platform.SourceWebRecipe
 import com.ljyh.mei.source.platform.SourceWebRequest
 import com.ljyh.mei.source.platform.SourceWebTransport
 import com.ljyh.mei.source.platform.createSourceWebProfile
-import com.ljyh.mei.source.platform.clearSourceWebProfile
+import com.ljyh.mei.source.platform.flushSourceWebProfile
+import com.ljyh.mei.source.platform.SourceWebProfiles
 import com.ljyh.mei.ui.screen.source.SourceSmsComposer
 import com.ljyh.mei.ui.screen.source.SourceWebEffectHost
 import com.ljyh.mei.ui.theme.MusicTheme
@@ -41,7 +42,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.security.MessageDigest
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -108,7 +108,7 @@ class NeteaseUpSmsUiInstrumentedTest {
     @Test fun webLoginDialogOwnsInsetsOutsideNavigationPageAndReleasesOnCancellation() {
         assumeTrue(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) &&
             WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
-        val effects = SourceWebEffects()
+        val effects = SourceWebEffects(compose.activity.applicationContext)
         val scope = SourceEffectScope("fixture", ProviderInstanceId("fixture:web"), "1", null, "login",
             "webLogin", "fixture:web-screen", "fixture-web-token", active = { true }, validate = {})
         val owner = SourceWebOwner(setOf("fixture.invalid"), sdkNamespace = "fixture:web")
@@ -182,8 +182,6 @@ class NeteaseUpSmsUiInstrumentedTest {
 
     @Test fun rejectedServerCookieDoesNotBlockPageAndRetiredRequestsStayFenced() {
         assumeTrue(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
-        val profileName = "meilox-source-session-" + MessageDigest.getInstance("SHA-256")
-            .digest("source-cookie-regression".toByteArray()).joinToString("") { "%02x".format(it) }
         val host = "xui.ptlogin2.fixture.invalid"
         val active = AtomicBoolean(true)
         val scope = SourceEffectScope("fixture", ProviderInstanceId("fixture:cookies"), "1", null, "login",
@@ -194,7 +192,9 @@ class NeteaseUpSmsUiInstrumentedTest {
             addProperty("url", "https://$host/")
             add("cookieNames", JsonArray().apply { add("accepted_session"); add("rejected_session") })
         })
-        val page = SourceWebRequest(SourceWebRecipe.parse(effect, owner), scope, owner)
+        val context = compose.activity.applicationContext
+        val profileName = SourceWebProfiles.name(context, scope.providerId, scope.instanceId)
+        val page = SourceWebRequest(SourceWebRecipe.parse(effect, owner), scope, owner, profileName)
         val requests = AtomicInteger()
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             requests.incrementAndGet()
@@ -206,7 +206,7 @@ class NeteaseUpSmsUiInstrumentedTest {
         lateinit var transport: SourceWebTransport
         lateinit var profile: Profile
         compose.runOnUiThread {
-            profile = createSourceWebProfile(profileName)
+            profile = createSourceWebProfile(context, profileName)
             val cookies = profile.cookieManager
             cookies.setAcceptCookie(true)
             transport = SourceWebTransport(page, cookies, client)
@@ -214,9 +214,9 @@ class NeteaseUpSmsUiInstrumentedTest {
         fun flushFixtureProfile() {
             val cleared = CountDownLatch(1)
             val succeeded = AtomicBoolean()
-            compose.runOnUiThread { clearSourceWebProfile(profile) { succeeded.set(it); cleared.countDown() } }
-            assertTrue("The fixture cookie store must finish clearing", cleared.await(5, TimeUnit.SECONDS))
-            assertTrue("The fixture browsing data must clear successfully", succeeded.get())
+            compose.runOnUiThread { flushSourceWebProfile(profile) { succeeded.set(it); cleared.countDown() } }
+            assertTrue("The fixture cookie store must finish flushing", cleared.await(5, TimeUnit.SECONDS))
+            assertTrue("The fixture cookies must flush successfully", succeeded.get())
             assertTrue("The fixture session cookie must remain persistent", profile.cookieManager.hasCookies())
             assertEquals("kept", profile.cookieManager.getCookie("https://$host/")
                 ?.split(';').orEmpty().firstOrNull { it.trim().startsWith("accepted_session=") }
@@ -247,6 +247,22 @@ class NeteaseUpSmsUiInstrumentedTest {
             transport.close()
             compose.runOnUiThread { page.dispose() }
             flushFixtureProfile()
+            val other = ProviderInstanceId("fixture:other-session")
+            val otherProfile = SourceWebProfiles.name(context, scope.providerId, other)
+            try {
+                assertEquals(profileName, SourceWebProfiles.name(context, scope.providerId, scope.instanceId))
+                SourceWebProfiles.retire(context, scope.providerId, scope.instanceId)
+                val next = SourceWebProfiles.name(context, scope.providerId, scope.instanceId)
+                assertNotEquals(profileName, next)
+                assertEquals(otherProfile, SourceWebProfiles.name(context, scope.providerId, other))
+                compose.runOnUiThread {
+                    assertTrue(runCatching { createSourceWebProfile(context, profileName) }.isFailure)
+                    assertFalse(createSourceWebProfile(context, next).cookieManager.hasCookies())
+                }
+            } finally {
+                SourceWebProfiles.retire(context, scope.providerId, scope.instanceId)
+                SourceWebProfiles.retire(context, scope.providerId, other)
+            }
         }
     }
 

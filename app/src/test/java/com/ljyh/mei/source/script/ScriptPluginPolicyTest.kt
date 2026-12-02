@@ -2,6 +2,7 @@ package com.ljyh.mei.source.script
 
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.api.*
+import com.ljyh.mei.source.lyrics.NeteaseCloudLyricClient
 import com.google.gson.JsonParser
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.async
@@ -1425,20 +1426,131 @@ class ScriptPluginPolicyTest {
     private val minimal = """{"id":"example.source","name":"Example","author":"Author","version":"1",
         "apiVersion":1,"capabilities":["catalog.search","playback.resolve"]}"""
 
+    @Test fun migratedSessionKeepsTheCurrentAccountAcrossConfigurationChanges() {
+        val source = BundledSourceProvisioner
+        val config = mapOf("deviceId" to "old-device")
+        val changed = mapOf("deviceId" to "new-device")
+        val oldConfig = config + mapOf("cookie" to "MUSIC_U=before; MUSIC_A=old", "csrf" to "old-csrf",
+            "refreshToken" to "old-refresh", "sessionType" to "mobile")
+        val device = mapOf("deviceRegisteredModel" to "test")
+        val unbound = source.migrateStoredSession(oldConfig, device)
+        assertEquals(oldConfig["cookie"], unbound["cookie"])
+        assertEquals("mobile", unbound["sessionType"])
+        assertFalse("credentialOwner" in unbound)
+        for (token in listOf("before", "after")) {
+            val mixed = device + mapOf("cookie" to "MUSIC_U=$token; MUSIC_A=old; __csrf=old", "musicA" to "old",
+                "csrf" to "old", "refreshToken" to "old-refresh", "userId" to "9", "credentialAccountId" to "9",
+                "ncblSessions" to "stale history", "pending:login" to "stale login")
+            val recovered = source.migrateStoredSession(oldConfig, mixed)
+            assertEquals(mixed["cookie"], recovered["cookie"])
+            assertFalse("credentialOwner" in recovered)
+            assertEquals("retired", source.migrateStoredSession(oldConfig, mixed + ("credentialOwner" to "retired"))["credentialOwner"])
+            if (token != "before") assertEquals(mixed, recovered)
+        }
+
+        val verified = device + mapOf("cookie" to "MUSIC_U=after; MUSIC_A=current", "credentialOwner" to "after",
+            "credentialAccountId" to "11", "refreshToken" to "current-refresh", "sessionType" to "mobile")
+        assertEquals(verified, source.migrateStoredSession(oldConfig, verified))
+        assertEquals(verified, source.configuredSession(config, verified, changed))
+        assertTrue(source.webCredentialsChanged(emptyMap(), verified))
+        assertFalse(source.webCredentialsChanged(verified, verified))
+        assertTrue(source.webCredentialsChanged(verified, verified + ("credentialAccountId" to "12")))
+        val header = "MUSIC_A=manual-anonymous; MUSIC_U=manual==; __csrf=manual-csrf"
+        val manual = source.configuredSession(config, verified, changed + ("cookie" to header))
+        assertEquals(mapOf("cookie" to header, "credentialOwner" to "manual=="), manual)
+        assertEquals(manual, source.migrateStoredSession(oldConfig, manual))
+        assertEquals(manual, source.configuredSession(config, manual, changed))
+
+        val signedOut = source.configuredSession(config, manual, changed + ("cookie" to ""))
+        assertEquals(mapOf("cookie" to ""), signedOut)
+        assertEquals(signedOut, source.migrateStoredSession(oldConfig, signedOut))
+        assertEquals(signedOut, source.configuredSession(config, signedOut, changed))
+    }
+
+    @Test fun cloudLyricsUseOnlyTheVerifiedAccountToken() {
+        val verified = mapOf("cookie" to "MUSIC_A=guest; MUSIC_U=token==; __csrf=csrf", "credentialOwner" to "token==",
+            "credentialAccountId" to "7", "userId" to "old")
+        val source = BundledSourceProvisioner
+        assertEquals("token==", source.verifiedAccountToken(verified, "7"))
+        assertEquals("token==", source.verifiedAccountToken(verified + ("cookie" to "token=="), "7"))
+        assertNull(source.verifiedAccountToken(verified, "old"))
+        assertNull(source.verifiedAccountToken(verified - "credentialAccountId", "7"))
+        assertNull(source.verifiedAccountToken(verified + ("credentialOwner" to ""), "7"))
+        assertNull(source.verifiedAccountToken(verified + ("cookie" to "MUSIC_U=new"), "7"))
+        assertFalse(source.verifiedAccountChanged(verified - "credentialAccountId", verified))
+        assertFalse(source.verifiedAccountChanged(verified, verified))
+        assertTrue(source.verifiedAccountChanged(verified, verified + ("credentialAccountId" to "8")))
+        assertTrue(source.verifiedAccountChanged(verified, verified - "credentialAccountId"))
+    }
+
+    @Test fun restoredBundledWebAccountKeepsItsRevisionOnFirstVerification() {
+        val manifest = PluginManifest.parse(minimal).copy(sessionKeys = setOf("cookie", "sessionType"),
+            sessionCookieNames = mapOf("cookie" to setOf("MUSIC_U")))
+        val legacy = mapOf("cookie" to "fixture==")
+        val verified = mapOf("cookie" to "MUSIC_U=fixture==", "credentialOwner" to "fixture==",
+            "credentialAccountId" to "7", "sessionType" to "Web")
+        fun revision(storage: Map<String, String>, bundled: Boolean = true) =
+            manifest.sessionFingerprint(storage, emptyMap(), "0.1.22", bundled)
+        assertNotNull(revision(legacy))
+        assertEquals(revision(legacy), revision(verified))
+        assertEquals(revision(verified), revision(verified + ("sessionType" to "web")))
+        assertEquals(revision(verified + ("sessionType" to "mobile")), revision(verified + ("sessionType" to "Mobile")))
+        assertNotEquals(revision(verified), revision(verified + ("sessionType" to "mobile")))
+        assertNotEquals(revision(verified), revision(verified + ("cookie" to "MUSIC_U=other")))
+        assertNotEquals(revision(legacy, false), revision(verified, false))
+    }
+
+    @Test fun privateLyricRequestsNeverFollowRedirects() = runTest {
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val requests = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String?>>()
+        server.createContext("/") { exchange ->
+            requests.add(exchange.requestURI.path to exchange.requestHeaders.getFirst("Cookie"))
+            exchange.responseHeaders.add("Location", "/redirected")
+            exchange.sendResponseHeaders(if (exchange.requestURI.path == "/redirected") 204 else 302, -1)
+            exchange.close()
+        }
+        server.start()
+        val client = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            chain.proceed(chain.request().newBuilder().url("http://127.0.0.1:${server.address.port}/lyric").build())
+        }.build()
+        try {
+            val policy = ScriptNetworkPolicy(listOf("interface.music.163.com"))
+            ScriptNetworkPolicy::class.java.getDeclaredField("client").apply { isAccessible = true }.set(policy, client)
+            assertNull(NeteaseCloudLyricClient(policy).fetch("1", "7", "fixture") {})
+            assertEquals(listOf("/lyric" to "MUSIC_U=fixture"), requests.toList())
+        } finally {
+            server.stop(0)
+            client.dispatcher.executorService.shutdown()
+            client.connectionPool.evictAll()
+        }
+    }
+
     @Test fun trustedBundleMigrationPreservesLegacyMobileIdentityAndFallbackPosition() {
         val values = androidx.datastore.preferences.core.mutablePreferencesOf(
             com.ljyh.mei.constants.CookieKey to "fixture-token==",
             com.ljyh.mei.constants.NeteaseMusicAKey to "fixture-anonymous",
             com.ljyh.mei.constants.NeteaseCsrfKey to "fixture-csrf",
             com.ljyh.mei.constants.NeteaseUrsAppIdKey to "fixture-urs",
+            com.ljyh.mei.constants.NeteaseRefreshTokenKey to "fixture-refresh",
             com.ljyh.mei.constants.DeviceIdKey to "fixture-device",
             com.ljyh.mei.constants.UserIdKey to "1234",
         )
-        val migrated = BundledSourceProvisioner.legacyConfiguration(values)
-        assertEquals("mobile", migrated["sessionType"])
+        val source = BundledSourceProvisioner
+        val inferred = source.legacyStorage(values)
+        assertEquals("mobile", inferred["sessionType"])
+        assertFalse("credentialOwner" in inferred)
+        values[com.ljyh.mei.constants.NeteaseSessionTypeKey] = "Mobile"
+        val migrated = source.legacyStorage(values)
+        assertEquals("fixture-token==", migrated["credentialOwner"])
+        assertEquals("fixture-refresh", migrated["refreshToken"])
         assertEquals("MUSIC_U=fixture-token==; MUSIC_A=fixture-anonymous; __csrf=fixture-csrf", migrated["cookie"])
-        assertEquals("fixture-device", migrated["deviceId"])
+        assertEquals(mapOf("deviceId" to "fixture-device"), source.legacyConfiguration(values))
         assertEquals("1234", migrated["userId"])
+        values[com.ljyh.mei.constants.NeteaseSessionTypeKey] = "Web"
+        assertFalse("credentialOwner" in source.legacyStorage(values))
+        values[com.ljyh.mei.constants.NeteaseSessionTypeKey] = "Mobile"
+        values.remove(com.ljyh.mei.constants.CookieKey)
+        assertFalse("credentialOwner" in source.legacyStorage(values))
         assertEquals(listOf("qq", "script:org.meilox.source.netease:default", "local", "missing"),
             BundledSourceProvisioner.legacyOrder(listOf("qq", "netease", "local", "missing")))
         val asset = java.io.File("src/main/assets/music-sources/netease.meisource").readBytes()
@@ -1470,6 +1582,12 @@ class ScriptPluginPolicyTest {
         assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.Mobile, kind(mapOf("sessionType" to "Mobile")))
         assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "")))
         assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "MUSIC_A=fixture")))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "URS_APPID=fixture")))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "unknown=fixture")))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.Web, kind(mapOf("cookie" to "padded==")))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.Web,
+            kind(mapOf("cookie" to "token=with-padding==", "credentialOwner" to "token=with-padding==")))
+        assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "unknown=fixture", "credentialOwner" to "")))
         assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "MUSIC_U=\nfixture")))
         assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to "   ")))
         assertEquals(com.ljyh.mei.source.shared.OnlineSessionKind.None, kind(mapOf("cookie" to ";junk")))

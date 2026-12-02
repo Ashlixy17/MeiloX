@@ -36,7 +36,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -81,7 +81,7 @@ import com.ljyh.mei.ui.screen.comment.component.CommentSortAction
 @Composable
 fun CommentScreen(songId: String, viewModel: CommentViewModel = hiltViewModel()) {
     val navController = LocalNavController.current
-    val context = LocalContext.current
+    val resources = LocalResources.current
     val density = LocalDensity.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -114,15 +114,15 @@ fun CommentScreen(songId: String, viewModel: CommentViewModel = hiltViewModel())
         }
     }
     LaunchedEffect(songId) { viewModel.openContext(songId) }
-    LaunchedEffect(viewModel) {
+    LaunchedEffect(viewModel, resources) {
         viewModel.events.collect { event ->
             when (event) {
                 CommentEvent.Published -> {
                     focusManager.clearFocus()
                     keyboard?.hide()
-                    snackbar.showSnackbar(context.getString(R.string.comment_published))
+                    snackbar.showSnackbar(resources.getString(R.string.comment_published))
                 }
-                is CommentEvent.LikeFailed -> snackbar.showSnackbar(context.getString(R.string.comment_action_failed, event.message))
+                is CommentEvent.LikeFailed -> snackbar.showSnackbar(resources.getString(R.string.comment_action_failed, event.message))
             }
         }
     }
@@ -141,7 +141,8 @@ fun CommentScreen(songId: String, viewModel: CommentViewModel = hiltViewModel())
     Box(Modifier.fillMaxSize()) {
         MeiloXPinnedPage(
             title = if (total > 0) stringResource(R.string.comment_title_count, total) else stringResource(R.string.comment_title),
-            bottomPadding = bottomPadding,
+            bottomPadding = bottomPadding + composerHeight + 16.dp,
+            scrollBarState = listState,
             topBarBlurProgress = if (pagingItems.itemCount > 0) topBarBlurProgress else 0f,
             onNavigateBack = { navController.popBackStack() },
             actions = { listOf(sortAction) },
@@ -152,7 +153,7 @@ fun CommentScreen(songId: String, viewModel: CommentViewModel = hiltViewModel())
                 modifier = Modifier.fillMaxSize().layerBackdrop(backdrop).trackBackdropPosition(backdrop),
                 contentPadding = PaddingValues(
                     top = paddingValues.calculateTopPadding() + 8.dp,
-                    bottom = paddingValues.calculateBottomPadding() + composerHeight + 16.dp,
+                    bottom = paddingValues.calculateBottomPadding(),
                 ),
             ) {
                 items(count = pagingItems.itemCount, key = { index -> pagingItems.peek(index)?.commentId ?: index }) { index ->

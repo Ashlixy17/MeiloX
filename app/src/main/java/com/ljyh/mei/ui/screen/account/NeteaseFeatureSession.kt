@@ -24,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -35,6 +36,15 @@ internal interface SourceSessionEntryPoint {
     fun onlineRepository(): SharedOnlineRepository
     fun sourcePreferences(): SourcePreferences
     fun sourceRouter(): SourceRouter
+}
+
+@Composable
+internal fun Flow<String?>?.observedAccountRevision(): String? = key(this) {
+    when (this) {
+        is StateFlow<String?> -> collectAsStateWithLifecycle().value
+        null -> null
+        else -> collectAsStateWithLifecycle(initialValue = null).value
+    }
 }
 
 /** Account status observes source-owned revisions. Screen actions keep their separate pinned bindings. */
@@ -62,7 +72,7 @@ internal fun rememberSourceSessionState(providerId: String? = null): OnlineSessi
             local.collectAsStateWithLifecycle().value
         } else if ("sessionState" in (provider as? SourceFeatureCapability)?.features?.get("login").orEmpty()) {
             val revisions = (provider as? AccountRevisionCapability)?.accountRevision
-            val revision = revisions?.collectAsStateWithLifecycle(initialValue = (revisions as? StateFlow<String?>)?.value)?.value
+            val revision = revisions.observedAccountRevision()
             key(revision) {
                 val sessions = remember(provider) {
                     suspend fun readSession(): OnlineSessionState? =

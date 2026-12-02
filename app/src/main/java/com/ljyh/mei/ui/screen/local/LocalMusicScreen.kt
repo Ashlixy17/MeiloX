@@ -1,5 +1,7 @@
 package com.ljyh.mei.ui.screen.local
 
+import com.ljyh.mei.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Column
@@ -69,7 +71,7 @@ fun LocalMusicScreen(
     }
 
     MeiloXPinnedListPage(
-        title = "本地音乐",
+        title = stringResource(R.string.library_local_music),
         onNavigateBack = navController::navigateUp,
         bottomPadding = LocalPlayerAwareWindowInsets.current
             .asPaddingValues()

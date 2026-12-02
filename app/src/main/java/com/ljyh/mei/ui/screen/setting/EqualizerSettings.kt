@@ -45,7 +45,7 @@ import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.utils.rememberEnumPreference
 import com.ljyh.mei.utils.rememberPreference
-import java.util.Locale
+import androidx.compose.ui.platform.LocalConfiguration
 
 @Composable
 fun EqualizerSettings() {
@@ -178,7 +178,7 @@ private fun EqualizerSliderCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, modifier = Modifier.weight(1f))
                 Text(
-                    String.format(Locale.getDefault(), "%+.1f dB", value),
+                    String.format(LocalConfiguration.current.locales[0], "%+.1f dB", value),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

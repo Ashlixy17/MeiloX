@@ -64,6 +64,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.CommandButton
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaLibraryService
@@ -83,6 +84,7 @@ import com.ljyh.mei.constants.AllowConcurrentPlaybackKey
 import com.ljyh.mei.constants.AudioOutputMode
 import com.ljyh.mei.constants.AudioOutputModeKey
 import com.ljyh.mei.constants.IsShuffleModeKey
+import com.ljyh.mei.constants.PreviousPlaybackKey
 import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.constants.NotificationAction
 import com.ljyh.mei.constants.NotificationLeftActionKey
@@ -285,6 +287,7 @@ class MusicService : MediaLibraryService(),
     lateinit var sourceUpdatePlaybackGuard: com.ljyh.mei.source.update.SourceUpdatePlaybackGuard
     private var sourceUpdateRestoreBarrier: kotlinx.coroutines.Deferred<Unit>? = null
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.ExperimentalApi::class)
     override fun onCreate() {
         super.onCreate()
         sourceUpdateRestoreBarrier = sourceUpdatePlaybackGuard.beginRestore()
@@ -486,6 +489,10 @@ class MusicService : MediaLibraryService(),
             context.dataStore.data.map { it[AudioOutputModeKey].toEnum(AudioOutputMode.AudioTrack) }
                 .distinctUntilChanged()
                 .collect { applyAudioOutputMode(it) }
+        }
+        scope.launch {
+            context.dataStore.data.map { it[PreviousPlaybackKey] ?: true }.distinctUntilChanged()
+                .collect { player.restartOnPreviousAfterThreeSeconds = it }
         }
         scope.launch {
             context.dataStore.data.map { it[AllowConcurrentPlaybackKey] ?: false }
@@ -1012,9 +1019,6 @@ class MusicService : MediaLibraryService(),
             MusicQuality.entries.firstOrNull { it.text == normalizePlaybackQuality(actual) }
         }
         currentMusicQuality.value = quality
-        if (quality != null && quality !in availableMusicQualities.value) {
-            availableMusicQualities.value = (availableMusicQualities.value + quality).sortedBy { it.ordinal }
-        }
     }
 
     private fun resetCurrentQualityState(mediaId: String?) {
@@ -1055,8 +1059,7 @@ class MusicService : MediaLibraryService(),
                     }
                 }
                 if (generation == qualityGeneration && player.currentMediaItem?.mediaId == mediaId) {
-                    availableMusicQualities.value = (qualities + listOfNotNull(currentMusicQuality.value))
-                        .distinct().sortedBy { it.ordinal }
+                    availableMusicQualities.value = qualities
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -1475,9 +1478,9 @@ class MusicService : MediaLibraryService(),
 
     private fun toggleCurrentFavorite(): ListenableFuture<SessionResult> {
         val ref = notificationLikeTrack()
-            ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+            ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
         if (notificationLikeMutation?.isActive == true) {
-            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+            return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
         }
         val owner = sourceRouter.registry.provider(ref.providerId)
         val future = SettableFuture.create<SessionResult>()
@@ -1503,12 +1506,12 @@ class MusicService : MediaLibraryService(),
                     Toast.LENGTH_SHORT,
                 ).show()
                 future.set(SessionResult(
-                    if (authRequired) SessionResult.RESULT_ERROR_PERMISSION_DENIED else SessionResult.RESULT_ERROR_UNKNOWN,
+                    if (authRequired) SessionError.ERROR_PERMISSION_DENIED else SessionError.ERROR_UNKNOWN,
                 ))
             }
         }.also { task ->
             task.invokeOnCompletion { error ->
-                if (error != null) future.set(SessionResult(SessionResult.RESULT_ERROR_UNKNOWN))
+                if (error != null) future.set(SessionResult(SessionError.ERROR_UNKNOWN))
             }
         }
         return future
@@ -1669,13 +1672,13 @@ class MusicService : MediaLibraryService(),
             val action = when (customCommand.customAction) {
                 NOTIFICATION_LEFT_COMMAND -> notificationLeftAction
                 NOTIFICATION_RIGHT_COMMAND -> notificationRightAction
-                else -> return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+                else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             }
             when (action) {
-                NotificationAction.None -> return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+                NotificationAction.None -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
                 NotificationAction.PlayMode -> {
                     if (player.currentMediaItem == null) {
-                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
                     }
                     switchPlayMode()
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -1683,16 +1686,16 @@ class MusicService : MediaLibraryService(),
                 NotificationAction.FloatingLyrics -> {
                     val success = player.currentMediaItem != null && toggleFloatingLyrics()
                     return Futures.immediateFuture(SessionResult(
-                        if (success) SessionResult.RESULT_SUCCESS else SessionResult.RESULT_ERROR_INVALID_STATE,
+                        if (success) SessionResult.RESULT_SUCCESS else SessionError.ERROR_INVALID_STATE,
                     ))
                 }
                 NotificationAction.Like -> {
                     if (notificationLikeTrack() == null) {
-                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
                     }
                     if (!notificationSignedIn) {
                         Toast.makeText(this@MusicService, R.string.notification_like_login_required, Toast.LENGTH_SHORT).show()
-                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
                     }
                     return toggleCurrentFavorite()
                 }
@@ -1961,7 +1964,9 @@ class MusicService : MediaLibraryService(),
 
         if (shouldTryLowerPlaybackQuality(error.errorCode)) {
             val mediaId = player.currentMediaItem?.mediaId
-            val failedQuality = currentMusicQuality.value
+            val failedQuality = currentMusicQuality.value.takeIf {
+                currentPlaybackResolution.value.suppliesOriginalTrack(player.currentMetadata?.trackRef)
+            }
             val failedCacheKey = mediaId?.let { mediaUriProvider.resolvedMediaSource(it)?.cacheKey }
             if (mediaId != null && mediaUriProvider.rejectCurrentSource(mediaId)) {
                 availableQualitiesJob?.cancel()

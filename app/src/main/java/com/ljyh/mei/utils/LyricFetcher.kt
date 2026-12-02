@@ -4,7 +4,6 @@ import com.google.gson.Gson
 import com.ljyh.mei.data.model.Lyric
 import com.ljyh.mei.playback.DownloadWorker
 import com.ljyh.mei.playback.readDownloadResponse
-import com.ljyh.mei.source.lyrics.NeteaseCloudLyricClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -75,14 +74,11 @@ object LyricFetcher {
                 .post(body)
                 .build()
 
-            val lyric = readDownloadResponse(neteaseClient, request) { response ->
+            readDownloadResponse(neteaseClient, request) { response ->
                 if (response.isSuccessful) {
                     gson.fromJson(response.body?.string(), Lyric::class.java)
                 } else null
             }
-            val placeholder = lyric?.uncollected == true ||
-                (lyric?.lrc?.lyric.orEmpty().contains("暂无歌词") && lyric?.yrc?.lyric.isNullOrBlank())
-            if (placeholder) NeteaseCloudLyricClient.fetch(songId) ?: lyric else lyric
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {

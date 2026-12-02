@@ -32,6 +32,8 @@ data class CompatibilityMarketEntry(
     val path: String,
     val sha256: String,
 ) {
+    val isOfficial: Boolean get() = isOfficialSourceRepository(repository)
+
     val packageId: String
         get() {
             val identity = listOf(format, id, repository.lowercase(Locale.ROOT), path).joinToString("\u0000")

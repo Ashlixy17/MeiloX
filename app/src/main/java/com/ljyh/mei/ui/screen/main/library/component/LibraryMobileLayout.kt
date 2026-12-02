@@ -332,6 +332,7 @@ fun LibraryMobileLayout(
 
     MeiloXPinnedPage(
         title = title,
+        scrollBarState = listState,
         bottomPadding = insets.calculateBottomPadding(),
         collapseProgressProvider = remember(collapseState) { { collapseState.value } },
         topBarBlurProgressProvider = remember(scrollEdgeState) { { scrollEdgeState.value } },

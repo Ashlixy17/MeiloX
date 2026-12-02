@@ -89,6 +89,7 @@ class SourceContentQueue private constructor(
     }
     private val lock = Any()
     private val tracks = initialTracks.toMutableList()
+    private var savedPrefix = emptyList<Track>()
     private val boundProvider = router.registry.provider(providerId)
     private val boundVersion = boundProvider?.version
     private val revisionProvider = boundProvider as? AccountRevisionCapability
@@ -102,7 +103,7 @@ class SourceContentQueue private constructor(
     private var offset = nextOffset
     private var generation = 0L
     private var released = false
-    private var cloudOrdered = recoveryContext?.hasMore == false
+    private var cloudOrdered = recoveryContext?.hasMore == false && recoveryContext.precedingTracks.isNullOrEmpty()
     private var terminalFailure: Throwable? = null
     private var recoveryPending = recoveryContext != null
     private var canonicalShuffleRefs: List<TrackRef>? = null
@@ -118,6 +119,17 @@ class SourceContentQueue private constructor(
     override val loadedCount: Int get() = synchronized(lock) { tracks.size }
 
     internal fun loadedTracks(): List<Track> = synchronized(lock) { tracks.toList() }
+    internal fun cachedMediaItems(ids: Set<String>): Map<String, MediaItem> = synchronized(lock) {
+        if (ids.isEmpty()) return@synchronized emptyMap()
+        buildMap {
+            for (track in tracks) {
+                val id = TrackRefCodec.mediaId(track.ref)
+                if (id in ids && id !in this) mediaItemFactory(track)?.let { put(id, it) }
+                if (size == ids.size) break
+            }
+        }
+    }
+
     internal fun nextPageRequest(): PageRequest = synchronized(lock) { PageRequest(offset, pageSize, cursor) }
     internal val hasCloudOrder: Boolean get() = synchronized(lock) { cloudOrdered }
     internal val playbackPageSize: Int get() = pageSize
@@ -416,13 +428,21 @@ class SourceContentQueue private constructor(
         }
     }
 
-    /** The player may not have appended a just-fetched page yet; save its visible prefix only. */
-    internal fun snapshotContext(visibleRefs: List<TrackRef>): SourceContentQueueSnapshot? = synchronized(lock) {
+    /** Keep enough of the canonical prefix to resume in both directions from a bounded window. */
+    internal fun snapshotContext(
+        visibleRefs: List<TrackRef>,
+        windowStart: Int = 0,
+        insertedIndices: List<Int> = emptyList(),
+    ): SourceContentQueueSnapshot? = synchronized(lock) {
         if (released || !providerMatches() || visibleRefs.isEmpty() || visibleRefs.any { it.providerId != providerId }) return@synchronized null
-        if (!cloudOrdered && (visibleRefs.size > tracks.size || tracks.take(visibleRefs.size).map { it.ref } != visibleRefs ||
-            !more && visibleRefs.size == tracks.size && playlistSource == null)) return@synchronized null
-        val ownerOnly = cloudOrdered || !more && visibleRefs.size == tracks.size
+        val start = if (cloudOrdered) 0 else windowStart
+        val end = start + visibleRefs.size
+        if (!cloudOrdered && (start !in 0..tracks.size || end !in start..tracks.size ||
+                !visibleRefs.indices.all { tracks[start + it].ref == visibleRefs[it] })) return@synchronized null
+        val ownerOnly = cloudOrdered || !more && end == tracks.size
+        if (ownerOnly && start == 0 && playlistSource == null) return@synchronized null
         val fingerprint = accountFingerprintLocked() ?: recoveryContext?.accountFingerprint ?: return@synchronized null
+        if (savedPrefix.size != start) savedPrefix = tracks.take(start)
         SourceContentQueueSnapshot(
             providerId = providerId,
             instanceId = requireNotNull(boundProvider).instanceId.value,
@@ -430,8 +450,10 @@ class SourceContentQueue private constructor(
             contentType = contentRef?.type?.wireName,
             contentId = contentRef?.contentId,
             libraryCollection = libraryCollection?.name,
-            loadedCount = visibleRefs.size,
-            nextOffset = if (ownerOnly) visibleRefs.size else offset - (tracks.size - visibleRefs.size),
+            loadedCount = end,
+            nextOffset = if (ownerOnly) end else offset - (tracks.size - end),
+            precedingTracks = savedPrefix.takeIf { it.isNotEmpty() },
+            insertedIndices = insertedIndices.takeIf { it.isNotEmpty() },
             pageSize = pageSize,
             hasMore = !ownerOnly,
             knownTotalCount = if (ownerOnly) null else knownTotalCount,
@@ -501,6 +523,7 @@ class SourceContentQueue private constructor(
         flight?.result?.cancel()
         flight = null
         tracks.clear()
+        savedPrefix = emptyList()
         mutableState.value = Queue.QueueState.Completed
     }
 
@@ -546,7 +569,7 @@ class SourceContentQueue private constructor(
             val collection = context.libraryCollection?.let { LibraryCollection.valueOf(it) }
             require(ref != null && collection == null || ref == null && context.contentId == null &&
                 collection?.type == ContentType.TRACK)
-            require(context.hasMore || ref is PlaylistRef || collection == LibraryCollection.LIKED_TRACKS)
+            require(context.hasMore || !context.precedingTracks.isNullOrEmpty() || ref is PlaylistRef || collection == LibraryCollection.LIKED_TRACKS)
             SourceContentQueue(router, provider.id, ref, collection, title, initialTracks, 0, context.hasMore,
                 null, context.nextOffset, context.pageSize, context.knownTotalCount, null, null,
                 mediaItemFactory, context)

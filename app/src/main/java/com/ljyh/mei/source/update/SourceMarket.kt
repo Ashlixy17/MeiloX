@@ -28,16 +28,20 @@ data class SourceMarketEntry(
     val apiVersion: Int,
     val packagePath: String = inferPackagePath(packageUrl),
 ) {
-    val isOfficial: Boolean get() = officialRepository(packageId, providerId, packagePath) == repository
+    val isOfficial: Boolean get() = isOfficialSourceRepository(repository)
 
     internal fun canonicalOrigin(origin: String?): String? =
-        if (isOfficial && origin.equals(repository.replace("/MeiloX/", "/NEORUAA/"), ignoreCase = true)) repository else origin
+        if (transferredRepository(packageId, providerId, packagePath) == repository &&
+            origin.equals(repository.replace("/MeiloX/", "/NEORUAA/"), ignoreCase = true)) repository else origin
 
     internal fun matches(manifest: PluginManifest): Boolean = manifest.id == packageId &&
         manifest.providerId == providerId && manifest.version == version && manifest.apiVersion == apiVersion
 }
 
-private fun officialRepository(packageId: String, providerId: String, path: String): String? = when {
+internal fun isOfficialSourceRepository(repository: String): Boolean =
+    SourceMarketIndex.repositoryPartsOrNull(repository)?.first.equals("MeiloX", ignoreCase = true)
+
+private fun transferredRepository(packageId: String, providerId: String, path: String): String? = when {
     packageId == "org.meilox.source.netease" && providerId == "netease" && path == "netease.meisource" ->
         "https://github.com/MeiloX/MeiloX-Netease-Source"
     packageId == "org.meilox.qqmusic" && providerId == "qqmusic" && path == "qq-music.meisource" ->
@@ -46,7 +50,7 @@ private fun officialRepository(packageId: String, providerId: String, path: Stri
 }
 
 private fun SourceMarketListing.canonicalListing(): SourceMarketListing {
-    val canonical = officialRepository(packageId, providerId, packagePath) ?: return this
+    val canonical = transferredRepository(packageId, providerId, packagePath) ?: return this
     val previous = canonical.replace("/MeiloX/", "/NEORUAA/")
     return if (repository.equals(previous, true) || repository.equals(canonical, true)) copy(repository = canonical) else this
 }
@@ -163,20 +167,21 @@ internal object SourceMarketIndex {
         return reader.nextString().also { require(Regex("[1-9][0-9]{0,5}").matches(it)) }.toInt()
     }
 
-    internal fun repositoryParts(repository: String): Pair<String, String> {
-        val match = requireNotNull(repositoryPattern.matchEntire(repository))
+    internal fun repositoryPartsOrNull(repository: String): Pair<String, String>? {
+        val match = repositoryPattern.matchEntire(repository) ?: return null
         val name = match.groupValues[2]
-        require(name !in setOf(".", "..") && !name.endsWith(".git"))
+        if (name == "." || name == ".." || name.endsWith(".git")) return null
         return match.groupValues[1] to name
     }
+
+    internal fun repositoryParts(repository: String): Pair<String, String> = requireNotNull(repositoryPartsOrNull(repository))
 
     fun validate(listing: SourceMarketListing) {
         require(id.matches(listing.packageId) && id.matches(listing.providerId) && listing.providerId != "local")
         require(listing.name.isNotBlank() && listing.name.length <= 100 && listing.name.none(Char::isISOControl))
         require(listing.repository.length <= 250 && listing.packagePath.length <= 512)
         require(listing.apiVersion in 1..2)
-        val (_, repositoryName) = repositoryParts(listing.repository)
-        require(repositoryName !in setOf(".", "..") && !repositoryName.endsWith(".git"))
+        repositoryParts(listing.repository)
         require(packagePathPattern.matches(listing.packagePath))
         require(listing.packagePath.split('/').none { it in setOf(".", "..") })
     }

@@ -357,6 +357,8 @@ private class CopyNameGestureNode(
     private val effectiveToken: Any get() = ownerToken ?: defaultToken
     private var attachedHost: CopyNamePopoverController? = null
 
+    // Share ownership with Glasmio so another menu cannot claim the same long press.
+    @Suppress("RestrictedApi")
     private val pointerNode = delegate(
         SuspendingPointerInputModifierNode {
             awaitEachGesture {

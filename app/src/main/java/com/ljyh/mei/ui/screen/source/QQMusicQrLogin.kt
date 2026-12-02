@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.ui.window.DialogProperties
 import com.google.gson.JsonObject
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
@@ -83,9 +84,30 @@ internal fun QQMusicQrLogin(request: SourcePlatformRequest) {
     }
 
     val close = { request.fail(SourceErrorCode.CANCELLED) }
+    SourceLoginQrDialog(
+        image = image,
+        description = stringResource(R.string.qq_music_login_qr_image),
+        caption = stringResource(when {
+            scanned -> R.string.qq_music_login_qr_confirm
+            image == null -> R.string.qq_music_login_qr_connecting
+            else -> R.string.qq_music_login_qr_scan
+        }),
+        securePolicy = SecureFlagPolicy.Inherit,
+        close = close,
+    )
+}
+
+@Composable
+internal fun SourceLoginQrDialog(
+    image: Bitmap?, description: String, caption: String,
+    securePolicy: SecureFlagPolicy = SecureFlagPolicy.SecureOn, close: () -> Unit,
+) {
     Dialog(
         onDismissRequest = close,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
+            securePolicy = securePolicy,
+        ),
     ) {
         MeiloXStandalonePageScope {
             MeiloXPinnedPage(title = stringResource(R.string.source_login_qr), onNavigateBack = close) { padding ->
@@ -97,16 +119,12 @@ internal fun QQMusicQrLogin(request: SourcePlatformRequest) {
                         } else {
                             Image(
                                 painter = remember(bitmap) { BitmapPainter(bitmap.asImageBitmap(), filterQuality = FilterQuality.None) },
-                                contentDescription = stringResource(R.string.qq_music_login_qr_image),
+                                contentDescription = description,
                                 modifier = Modifier.size(232.dp).background(Color.White, RoundedCornerShape(20.dp)).padding(12.dp),
                             )
                         }
                         Text(
-                            text = stringResource(when {
-                                scanned -> R.string.qq_music_login_qr_confirm
-                                bitmap == null -> R.string.qq_music_login_qr_connecting
-                                else -> R.string.qq_music_login_qr_scan
-                            }),
+                            text = caption,
                             color = LocalGlassColors.current.secondaryContent,
                         )
                     }

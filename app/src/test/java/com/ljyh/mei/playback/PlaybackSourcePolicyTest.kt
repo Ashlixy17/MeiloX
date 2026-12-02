@@ -55,6 +55,24 @@ class PlaybackSourcePolicyTest {
     }
 
     @Test
+    fun onlyAudioFromTheQueuedRecordingSuppliesItsOriginalQuality() {
+        val ref = TrackRef("kugou", "recording:album:1")
+        val otherRecording = ref.copy(trackId = "recording:album:2")
+        val otherProvider = ref.copy(providerId = "fixture")
+        val same = PlaybackResolution(ref, ref, ref.providerId, ProviderInstanceId("script:kugou:default"),
+            AudioResource("https://audio.example/track", "lossless"), emptyList())
+        val unknown: PlaybackResolution? = null
+        assertTrue(same.suppliesOriginalTrack(ref))
+        assertFalse(unknown.suppliesOriginalTrack(ref))
+        assertFalse(same.suppliesOriginalTrack(null))
+        assertFalse(same.copy(originTrackRef = otherRecording).suppliesOriginalTrack(ref))
+        assertFalse(same.copy(resolvedTrackRef = otherRecording).suppliesOriginalTrack(ref))
+        assertFalse(same.copy(actualAudioProviderId = otherProvider.providerId).suppliesOriginalTrack(ref))
+        assertFalse(same.copy(resolvedTrackRef = otherProvider, actualAudioProviderId = otherProvider.providerId)
+            .suppliesOriginalTrack(ref))
+    }
+
+    @Test
     fun consecutiveFailuresRemainBoundedAcrossUnsuccessfulTracks() {
         val failures = PlaybackFailureTracker()
         failures.onMediaItemTransition("entry-0", Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)

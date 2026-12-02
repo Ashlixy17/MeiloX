@@ -1,37 +1,47 @@
 package com.ljyh.mei.source.lyrics
 
+import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.ljyh.mei.data.model.Lyric
 import com.ljyh.mei.data.model.MediaMetadata
+import com.ljyh.mei.data.model.isNeteasePlaceholder
 import com.ljyh.mei.data.model.qq.u.LyricResult
 import com.ljyh.mei.data.model.qq.u.SearchResult
 import com.ljyh.mei.data.model.toSourceTrack
 import com.ljyh.mei.data.network.QQMusicUApiService
 import com.ljyh.mei.data.network.Resource
+import com.ljyh.mei.playback.readDownloadResponse
 import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.SourceAlbum
 import com.ljyh.mei.source.api.SourceArtist
 import com.ljyh.mei.source.api.Track
-import com.ljyh.mei.source.core.SourceRouter
 import com.ljyh.mei.source.api.TrackRef
+import com.ljyh.mei.source.core.SourceFeatureClient
+import com.ljyh.mei.source.core.SourceRouter
 import com.ljyh.mei.source.core.TrackMatcher
-import com.ljyh.mei.playback.readDownloadResponse
-import com.google.gson.Gson
+import com.ljyh.mei.source.script.ScriptMusicProvider
+import com.ljyh.mei.source.shared.whileCurrent
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.util.concurrent.TimeUnit
 
-/** Host lyric lookup never reads a content provider's account or selected-source preference. */
+/** Public lyrics are available across sources. Private lyrics belong to the active NetEase account. */
 @Singleton
-class LyricRepository @Inject constructor(qqApi: QQMusicUApiService, private val sourceRouter: SourceRouter) {
+class LyricRepository @Inject constructor(
+    qqApi: QQMusicUApiService,
+    private val sourceRouter: SourceRouter,
+    private val features: SourceFeatureClient,
+) {
     private val qq = QQLyricsExtension(qqApi)
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
@@ -71,28 +81,41 @@ class LyricRepository @Inject constructor(qqApi: QQMusicUApiService, private val
         }
     }
 
-    suspend fun getLyricV1(id: String): Resource<Lyric> {
+    suspend fun getLyricV1(id: String, allowPrivate: Boolean): Resource<Lyric> {
         if (!positiveLyricId(id)) return Resource.Error("No lyric identity")
         val body = FormBody.Builder().add("id", id).add("cp", "false").add("tv", "0")
             .add("lv", "0").add("rv", "0").add("kv", "0").add("yv", "0").add("ytv", "0").add("yrv", "0").build()
         return when (val response = request(Request.Builder().url("https://interface.music.163.com/api/song/lyric/v1")
             .post(body).header("Referer", "https://music.163.com/").build())) {
-            is Resource.Success -> try {
-                val lyric = gson.fromJson(response.data, Lyric::class.java)
-                if (lyric.code == 200) {
-                    val placeholder = lyric.uncollected == true ||
-                        (lyric.lrc?.lyric.orEmpty().contains("暂无歌词") &&
-                            lyric.yrc?.lyric.isNullOrBlank())
-                    if (placeholder) {
-                        val uid = sourceRouter.account(ProviderIds.NETEASE)
-                            ?.ref?.accountId?.value?.toLongOrNull()?.takeIf { it > 0 }
-                        NeteaseCloudLyricClient.fetch(id, uid)?.let { return Resource.Success(it) }
-                    }
-                    Resource.Success(lyric)
-                } else Resource.Error("Lyrics unavailable")
-            } catch (_: Exception) { Resource.Error("Invalid lyric response") }
+            is Resource.Success -> {
+                val lyric = try { gson.fromJson(response.data, Lyric::class.java) } catch (_: Exception) { null }
+                if (lyric == null) Resource.Error("Invalid lyric response")
+                else if (lyric.code != 200) Resource.Error("Lyrics unavailable")
+                else if (allowPrivate && lyric.isNeteasePlaceholder()) Resource.Success(privateCloudLyric(id) ?: lyric)
+                else Resource.Success(lyric)
+            }
             is Resource.Error -> response
             Resource.Loading -> Resource.Loading
+        }
+    }
+
+    private suspend fun privateCloudLyric(id: String): Lyric? {
+        return try {
+            sourceRouter.registry.awaitInitialized()
+            val provider = sourceRouter.registry.provider(ProviderIds.NETEASE) as? ScriptMusicProvider ?: return null
+            if (provider.localSession?.value?.authenticated != true) return null
+            val revision = provider.accountRevision.value
+            val bound = features.bind(provider.id, "cloud-lyrics:$id", expectedProvider = provider,
+                expectedAccountRevision = revision)
+            bound.whileCurrent {
+                val uid = sourceRouter.account(provider.id)?.ref?.accountId?.value ?: return@whileCurrent null
+                provider.cloudLyric(id, uid, revision)?.also { it.privateSession = bound }
+            }
+        } catch (cancelled: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            null
+        } catch (_: Exception) {
+            null
         }
     }
 

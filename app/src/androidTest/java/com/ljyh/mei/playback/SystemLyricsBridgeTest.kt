@@ -6,6 +6,7 @@ import android.media.MediaMetadata
 import android.media.Rating
 import android.media.session.PlaybackState
 import android.os.Bundle
+import android.os.Parcel
 import android.os.SystemClock
 import android.text.SpannableString
 import androidx.media3.common.MediaItem
@@ -15,6 +16,10 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.PlatformLyricsSessionAccess
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.hchen.superlyricapi.SuperLyricLine
+import com.hchen.superlyricapi.model.Line
+import com.hchen.superlyricapi.model.Lyric
+import com.hchen.superlyricapi.model.Word
 import com.ljyh.mei.data.model.MediaMetadata as SongMetadata
 import com.ljyh.mei.ui.model.LyricData
 import com.ljyh.mei.ui.model.LyricSource
@@ -39,6 +44,37 @@ import org.junit.runner.RunWith
 class SystemLyricsBridgeTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun legacyParcelCarriesTheCurrentLineInReceiverOrder() {
+        val lyric = Lyric("song", "Title", "Artist", "Album", 10_000, listOf(
+            Line("First", 1_000, 2_000),
+            Line("Second", 3_000, 4_000, listOf(Word("Second", 3_100, 3_900)), "Translation", "Harmony"),
+            Line("Third", 6_000, 7_000),
+        ))
+        assertNull(lyric.legacyLineAt(500))
+        val data = requireNotNull(lyric.legacyLineAt(5_000))
+        val parcel = Parcel.obtain()
+        try {
+            data.writeToParcel(parcel, 0)
+            parcel.setDataPosition(0)
+            assertEquals(listOf("Title", "Artist", "Album"), List(3) { parcel.readString() })
+            val loader = SuperLyricLine::class.java.classLoader
+            val current = requireNotNull(parcel.readParcelable<SuperLyricLine>(loader))
+            assertEquals("Second", current.text)
+            assertEquals(3_000L, current.startTime)
+            assertEquals(4_000L, current.endTime)
+            val word = requireNotNull(current.words).single()
+            assertEquals("Second", word.word)
+            assertEquals(3_100L, word.startTime)
+            assertEquals(3_900L, word.endTime)
+            assertEquals("Harmony", parcel.readParcelable<SuperLyricLine>(loader)?.text)
+            assertEquals("Translation", parcel.readParcelable<SuperLyricLine>(loader)?.text)
+        } finally {
+            parcel.recycle()
+        }
+    }
 
     @Test
     fun serializesLineKaraokeTranslationAndNoLyricsWithinBounds() {
