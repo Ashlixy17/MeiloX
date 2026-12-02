@@ -7,6 +7,13 @@ import com.google.gson.reflect.TypeToken
 import com.ljyh.mei.data.model.melox.*
 import com.ljyh.mei.source.api.*
 
+internal fun JsonObject.accountMembership(): SourceMembership? {
+    val badge = get("membership")?.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return null
+    fun text(key: String, limit: Int) = badge.get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+        ?.asString?.trim()?.takeIf { it.isNotEmpty() && it.length <= limit }
+    return SourceMembership(text("label", 64) ?: return null, text("iconUrl", 8192))
+}
+
 /** Provider identities stay opaque. Only counters and timestamps are parsed as numbers. */
 internal class SourceOnlineParser(val providerId: String, private val instanceId: ProviderInstanceId) {
     private val gson = Gson()
@@ -28,6 +35,8 @@ internal class SourceOnlineParser(val providerId: String, private val instanceId
         p.text("id"), p.text("nickname"), p.optional("avatarUrl"), p.optional("backgroundUrl"), p.optional("signature"),
         p.optionalInt("follows"), p.optionalInt("followers"), p.optionalInt("eventCount"), p.optionalInt("playlistCount"),
         p.optionalInt("playlistSubscribedCount"), p.optional("artistId"), p.featureBoolean("hasVerifiedIdentity"), providerId, instanceId,
+        membership = p.accountMembership(),
+        membershipReported = p.has("membership"),
     ) }
     fun detail(value: JsonElement): OnlineAccountDetail = value.featureObject().let {
         OnlineAccountDetail(profile(it.get("profile") ?: invalidFeature()), it.optionalInt("level"), it.optionalInt("listenSongs"), it.optionalInt("createDays"))

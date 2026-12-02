@@ -269,12 +269,14 @@ internal class ScriptMusicProvider(
     private suspend fun sanitizeFeatureArtwork(value: com.google.gson.JsonElement): com.google.gson.JsonElement {
         val revision = sessionRevision.value
         val imageKeys = setOf("avatarUrl", "backgroundUrl", "coverUrl", "picUrl", "artworkUrl", "avatarBadgeUrl", "imageUrl")
-        suspend fun copy(element: com.google.gson.JsonElement, depth: Int = 0): com.google.gson.JsonElement {
+        suspend fun copy(element: com.google.gson.JsonElement, depth: Int = 0, membership: Boolean = false): com.google.gson.JsonElement {
             if (depth > 64) invalid()
             if (element.isJsonArray) return com.google.gson.JsonArray().apply { element.asJsonArray.forEach { add(copy(it, depth + 1)) } }
             if (!element.isJsonObject) return element.deepCopy()
             return JsonObject().apply { element.asJsonObject.entrySet().forEach { (key, child) ->
-                if (key in imageKeys && !child.isJsonNull) {
+                val badgeIcon = membership && key == "iconUrl"
+                if (badgeIcon && (!child.isJsonPrimitive || !child.asJsonPrimitive.isString || child.asString.length > 8192)) return@forEach
+                if ((badgeIcon || key in imageKeys) && !child.isJsonNull) {
                     if (!child.isJsonPrimitive || !child.asJsonPrimitive.isString) invalid()
                     val url = child.asString
                     if (url.isBlank()) addProperty(key, "") else if (artworkStore != null) {
@@ -294,7 +296,7 @@ internal class ScriptMusicProvider(
                         }
                         addProperty(key, handle)
                     }
-                } else add(key, copy(child, depth + 1))
+                } else add(key, copy(child, depth + 1, membership = key == "membership"))
             } }
         }
         return copy(value)

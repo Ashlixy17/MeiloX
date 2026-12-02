@@ -74,6 +74,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
+import com.ljyh.mei.ui.component.AccountNameWithMembership
 import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.item.GroupedSongRow
 import com.ljyh.mei.ui.navigation.meiloxHeaderAction
@@ -227,7 +228,7 @@ fun AccountHomeScreen(viewModel: AccountHomeViewModel = hiltViewModel()) {
         },
     ) {
         state.profile?.let { profile ->
-            val displayedProfile = state.detail?.profile ?: profile
+            val displayedProfile = profile.withDetail(state.detail?.profile)
             item {
                 Box(Modifier.padding(top = 10.dp)) {
                     AccountHero(
@@ -353,13 +354,18 @@ private fun AccountHero(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.size(132.dp).clip(CircleShape),
                 )
-                Text(
-                    profile.nickname,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = LocalGlassColors.current.content,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                )
+                AccountNameWithMembership(profile.nickname, profile.membership) { name, modifier ->
+                    Text(
+                        name,
+                        modifier = modifier,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = LocalGlassColors.current.content,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 profile.signature?.takeIf(String::isNotBlank)?.let {
                     Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 3)
                 }

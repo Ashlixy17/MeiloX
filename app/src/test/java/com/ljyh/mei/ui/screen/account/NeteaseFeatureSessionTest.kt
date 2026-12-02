@@ -8,6 +8,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NeteaseFeatureSessionTest {
+    @Test fun accountProfileAndDetailReadTheSameMembership() {
+        val parser = SourceOnlineParser("fixture-source", ProviderInstanceId("installed:fixture"))
+        val profile = JsonParser.parseString("""{"id":"1","nickname":"User","membership":{"label":"VIP"}}""")
+        val detail = JsonParser.parseString("""{"profile":$profile}""")
+        assertEquals("VIP", parser.profile(profile).membership?.label)
+        assertEquals(parser.profile(profile).membership, parser.detail(detail).profile.membership)
+        assertNull(parser.profile(profile).membership?.iconUrl)
+        val publicProfile = parser.detail(detail).profile
+        profile.asJsonObject.add("membership", com.google.gson.JsonNull.INSTANCE)
+        assertNull(parser.profile(profile).withDetail(publicProfile).membership)
+        profile.asJsonObject.remove("membership")
+        val unknown = parser.profile(profile)
+        assertEquals(publicProfile.membership, unknown.withDetail(publicProfile).membership)
+        assertNull(unknown.withDetail(publicProfile.copy(id = "other")).membership)
+    }
+
     @Test fun sessionStatusReadsOnlyTheNamedProviderResult() {
         val parser = SourceOnlineParser("fixture-source", ProviderInstanceId("installed:fixture"))
         val web = parser.session(JsonParser.parseString("""{"authenticated":true,"kind":"web"}"""))

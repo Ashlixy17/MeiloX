@@ -1826,6 +1826,21 @@ class ScriptPluginPolicyTest {
         assertNotEquals(first.sessionRevision, next.sessionRevision)
     }
 
+    @Test fun membershipIsOptionalAndItsIconUsesSourceArtworkResolution() = runTest {
+        val parser = ScriptContentParser("example.source", 2, emptySet()) { "checked:$it" }
+        val instance = ProviderInstanceId("script:example.source:default")
+        val value = json("""{"accountId":"one","displayName":"User"}""")
+        val plain = parser.account(value, instance, "1")
+        assertNull(plain.membership)
+        value.add("membership", json("""{"label":"VIP","iconUrl":"https://images.example/vip.png"}"""))
+        val member = parser.account(value, instance, "1")
+        assertEquals("VIP", member.membership?.label)
+        assertEquals("checked:https://images.example/vip.png", member.membership?.iconUrl)
+        assertEquals(plain.sessionRevision, member.sessionRevision)
+        value.add("membership", json("""{"label":" ","iconUrl":"https://images.example/vip.png"}"""))
+        assertNull(parser.account(value, instance, "1").membership)
+    }
+
     private fun json(value: String) = JsonParser.parseString(value).asJsonObject
 
     @Test

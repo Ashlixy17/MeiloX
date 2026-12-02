@@ -105,6 +105,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import coil3.compose.AsyncImage
 import com.ljyh.mei.R
+import com.ljyh.mei.ui.component.AccountNameWithMembership
 import com.ljyh.mei.source.script.ScriptMusicProvider
 import com.ljyh.mei.source.script.supportsSourceQrLogin
 import com.ljyh.mei.constants.LibraryStyle
@@ -1186,23 +1187,25 @@ fun SourceAccountScreen(
     ) {
         item("source-account-profile") {
             GlasmioGroupedList {
-                GlasmioListRow(
-                    title = account?.displayName ?: when {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val avatar = account?.avatarUrl
+                    if (avatar.isNullOrBlank()) {
+                        SfIcon("person.crop.circle.fill", null, size = 40.dp, tint = LocalGlassColors.current.secondaryContent)
+                    } else {
+                        AsyncImage(avatar, null, modifier = Modifier.size(40.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                    }
+                    val name = account?.displayName ?: when {
                         state.loading || state.providerId != providerId -> "正在加载"
                         state.error != null && state.error != SourceErrorCode.AUTH_REQUIRED && state.error != SourceErrorCode.AUTH_EXPIRED ->
                             provider?.displayName ?: "音源账号"
                         else -> "未登录"
-                    },
-                    showTopSeparator = false,
-                    showDisclosure = false,
-                    leading = {
-                        Box(Modifier.size(56.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
-                            if (account?.avatarUrl.isNullOrBlank()) SfIcon("person.crop.circle.fill", null, size = 50.dp,
-                                tint = LocalGlassColors.current.secondaryContent)
-                            else AsyncImage(account?.avatarUrl.orEmpty(), null, modifier = Modifier.size(56.dp), contentScale = ContentScale.Crop)
-                        }
-                    },
-                )
+                    }
+                    AccountNameWithMembership(name, account?.membership)
+                }
             }
         }
         if (state.providerId == providerId && state.loading) item("source-account-loading") { SourceBrowseLoading() }

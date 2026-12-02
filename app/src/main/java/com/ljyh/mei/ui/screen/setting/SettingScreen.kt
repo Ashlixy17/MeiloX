@@ -22,6 +22,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.ljyh.mei.source.api.ProviderIds
+import com.ljyh.mei.ui.screen.source.SourceProfileState
 import com.ljyh.mei.ui.screen.source.SourceProfileViewModel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
@@ -35,6 +36,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.ljyh.mei.R
+import com.ljyh.mei.ui.component.AccountNameWithMembership
 import com.ljyh.mei.ui.component.globalProfileHeaderAction
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioCard
@@ -83,7 +85,7 @@ fun SettingScreen(
         } else if (profile.providerId.isNotBlank() && profile.providerId != ProviderIds.LOCAL) {
             item { SettingsSectionTitle(stringResource(R.string.settings_account)) }
             item { GlasmioGroupedList {
-                SettingsEntry(profile.account?.displayName ?: profile.providerName, "person.crop.circle", false, openAccount)
+                SettingsAccountEntry(profile, openAccount)
             } }
         }
         item { SettingsSectionTitle(stringResource(R.string.settings_application)) }
@@ -123,16 +125,14 @@ fun SettingScreen(
 }
 
 @Composable
-private fun SourceSettingsAccountGroup(profile: com.ljyh.mei.ui.screen.source.SourceProfileState, openAccount: () -> Unit) {
+private fun SourceSettingsAccountGroup(profile: SourceProfileState, openAccount: () -> Unit) {
     val navController = LocalNavController.current
     val sessionType = rememberNeteaseSessionType(profile.providerId)
     fun open(screen: Screen) = screen.navigate(navController) { addQuery("providerId", Uri.encode(profile.providerId)) }
     GlasmioGroupedList {
-        if (profile.account == null) {
-            SettingsEntry(profile.providerName, "person.crop.circle", false, openAccount)
-        } else {
+        SettingsAccountEntry(profile, openAccount)
+        if (profile.account != null) {
             val destinations = accountDestinations(profile.providerId, profile.featureRoutes, profile.features)
-            SettingsEntry(profile.account.displayName.ifBlank { stringResource(R.string.account_home) }, "person.crop.circle", false, openAccount)
             if (Screen.NeteaseMusician in destinations) SettingsEntry(stringResource(R.string.netease_musician), "mic") { open(Screen.NeteaseMusician) }
             if (Screen.AccountSecurity in destinations) SettingsEntry(stringResource(R.string.account_security), "shield") { open(Screen.AccountSecurity) }
             if ((sessionType == NeteaseSessionType.Mobile || sessionType == NeteaseSessionType.Web) &&
@@ -145,6 +145,19 @@ private fun SourceSettingsAccountGroup(profile: com.ljyh.mei.ui.screen.source.So
             }
         }
     }
+}
+
+@Composable
+private fun SettingsAccountEntry(profile: SourceProfileState, openAccount: () -> Unit) {
+    GlasmioListRow(
+        titleContent = {
+            AccountNameWithMembership(profile.account?.displayName?.ifBlank { stringResource(R.string.account_home) }
+                ?: profile.providerName, profile.account?.membership)
+        },
+        systemName = "person.crop.circle",
+        showTopSeparator = false,
+        onClick = openAccount,
+    )
 }
 
 @Composable

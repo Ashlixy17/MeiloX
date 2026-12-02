@@ -29,7 +29,14 @@ data class OnlineAccountProfile(
     val hasVerifiedIdentity: Boolean = false,
     val providerId: String = ProviderIds.NETEASE,
     val instanceId: ProviderInstanceId = ProviderInstanceId(providerId),
+    val membership: SourceMembership? = null,
+    val membershipReported: Boolean = membership != null,
 ) {
+    fun withDetail(detail: OnlineAccountProfile?): OnlineAccountProfile {
+        if (detail == null || detail.ref != ref) return this
+        return if (membershipReported) detail.copy(membership = membership, membershipReported = true) else detail
+    }
+
     val ref: SourceAccountRef get() = SourceAccountRef(instanceId, ProviderAccountId(id))
     val artistRef: ArtistRef? get() = artistId?.let { ArtistRef(providerId, it) }
 }
