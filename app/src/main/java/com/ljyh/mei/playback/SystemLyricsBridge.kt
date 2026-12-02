@@ -111,6 +111,7 @@ internal class SystemLyricsBridge(
         }
         if (events.containsAny(
                 Player.EVENT_MEDIA_ITEM_TRANSITION,
+                Player.EVENT_TIMELINE_CHANGED,
                 Player.EVENT_POSITION_DISCONTINUITY,
                 Player.EVENT_IS_PLAYING_CHANGED,
                 Player.EVENT_PLAYBACK_STATE_CHANGED,
