@@ -349,6 +349,7 @@ fun AppleMusicTabletLayout(
                                 rendererVerticalPadding = 0.dp,
                                 lyricOffset = tabletMargin + paneWidth / 2,
                                 centerMainLyric = true,
+                                regularLyricsLayout = true,
                                 playerConnection = stateContainer.playerConnection,
                                 contentPadding = PaddingValues(
                                     start = 0.dp,

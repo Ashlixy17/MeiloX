@@ -28,6 +28,8 @@ data class Lyric(
     val pureMusic: Boolean?,
     @SerializedName("uncollected")
     val uncollected: Boolean? = null,
+    @SerializedName("yromalrc")
+    val yromalrc: Romalrc? = null,
 ) {
     @Transient
     internal var privateSession: BoundSourceFeatures? = null
@@ -81,6 +83,12 @@ internal fun isNeteasePlaceholderLrc(text: String?): Boolean {
 
 internal val Lyric.availableLrc: String?
     get() = lrc?.lyric?.takeUnless(::isNeteasePlaceholderLrc)
+
+internal val Lyric.wordTimedTranslation: String?
+    get() = ytlrc?.lyric?.takeIf(String::isNotBlank) ?: tlyric?.lyric
+
+internal val Lyric.wordTimedRomanization: String?
+    get() = yromalrc?.lyric?.takeIf(String::isNotBlank) ?: romalrc?.lyric
 
 internal fun Lyric.isNeteasePlaceholder(): Boolean = pureMusic != true && yrc?.lyric.isNullOrBlank() &&
     (isNeteasePlaceholderLrc(lrc?.lyric) || uncollected == true && lrc?.lyric.isNullOrBlank())

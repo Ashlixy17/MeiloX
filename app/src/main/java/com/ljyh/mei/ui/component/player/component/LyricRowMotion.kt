@@ -1,27 +1,23 @@
 package com.ljyh.mei.ui.component.player.component
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationConstants
 import androidx.compose.animation.core.AnimationState
-import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.SnapshotMutationPolicy
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.MotionDurationScale
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.LookaheadScope
-import androidx.compose.ui.layout.Placeable
-import androidx.compose.ui.layout.approachLayout
 import com.mocharealm.accompanist.lyrics.core.model.ISyncedLine
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeAlignment
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeLine
@@ -53,6 +49,9 @@ private val LyricSelectionSpring = spring<Float>(
     stiffness = 130f,
     visibilityThreshold = 0.5f,
 )
+private val LyricOffsetEquality = object : SnapshotMutationPolicy<IntArray> {
+    override fun equivalent(a: IntArray, b: IntArray): Boolean = a.contentEquals(b)
+}
 
 // CASpringAnimation settling durations for the timed-word spring at 50 ms gap steps.
 private val TimedWordSettlingSamplesMillis = doubleArrayOf(
@@ -61,11 +60,26 @@ private val TimedWordSettlingSamplesMillis = doubleArrayOf(
 )
 
 internal class LyricRowStagger(
+    private val sourceLayout: LazyListLayoutInfo,
     private val indices: List<Int>,
-    private val stepMillis: Long,
+    private val keepAlivePx: Int,
+    val travelPx: Int,
     val spring: SpringSpec<Float>,
+    val movingBackward: Boolean,
 ) {
-    fun delayMillis(index: Int): Long = (indices.indexOf(index) - 1).coerceAtLeast(0) * stepMillis
+    fun canApply(layout: LazyListLayoutInfo): Boolean = layout !== sourceLayout
+
+    fun delays(layout: LazyListLayoutInfo, lineCount: Int): Map<Int, Long> {
+        val destinationRows = lyricRowsInRange(
+            layout, lineCount, layout.viewportStartOffset + keepAlivePx, layout.viewportEndOffset - keepAlivePx,
+        )
+        val union = (indices + destinationRows).distinct().sorted()
+        val order = if (movingBackward) union.asReversed() else union
+        val step = if (movingBackward) LyricRowStaggerStepMillis / 2 else LyricRowStaggerStepMillis
+        return buildMap {
+            order.forEachIndexed { rank, index -> put(index, (rank - 1).coerceAtLeast(0) * step) }
+        }
+    }
 }
 
 internal fun timedWordRowSpring(gapMillis: Long): SpringSpec<Float> {
@@ -121,9 +135,9 @@ internal fun timedWordViewportTarget(
     if (position < previousPosition) return focusedIndex
     val isAhead = positionedByCue && focusedIndex < positionedIndex
     if (cueMillis != null && position > previousPosition && position >= cueMillis &&
-        (isAhead || (focusedIndex == positionedIndex && previousPosition < cueMillis))
+        (isAhead || focusedIndex == positionedIndex)
     ) {
-        // A short selected line can yield another already-eligible cue on the next display update.
+        // A newly selected short line can already be inside its successor's follow window.
         return positionedIndex + 1
     }
     return if (isAhead) positionedIndex else focusedIndex
@@ -145,21 +159,22 @@ internal fun lyricRowStagger(
     val delta = if (target == null) 0 else target.offset - (start + anchorPx)
     val top = minOf(start, start + delta)
     val bottom = maxOf(end, end + delta)
-    val indices = layout.visibleItemsInfo.mapNotNull { item ->
-        item.index.takeIf {
-            it < lineCount && item.size > 0 && item.offset + item.size > top && item.offset < bottom
-        }
-    }
+    val indices = lyricRowsInRange(layout, lineCount, top, bottom)
     val movingBackward = if (target == null) targetIndex < (indices.firstOrNull() ?: targetIndex) else delta < 0
     val animation = when {
         isLineSelection -> LyricSelectionSpring
         timedWordGapMillis != null -> timedWordRowSpring(timedWordGapMillis)
         else -> LyricRowSpring
     }
-    return if (movingBackward) {
-        LyricRowStagger(indices.asReversed(), LyricRowStaggerStepMillis / 2, animation)
-    } else LyricRowStagger(indices, LyricRowStaggerStepMillis, animation)
+    return LyricRowStagger(layout, indices, keepAlivePx, delta, animation, movingBackward)
 }
+
+private fun lyricRowsInRange(layout: LazyListLayoutInfo, lineCount: Int, top: Int, bottom: Int): List<Int> =
+    layout.visibleItemsInfo.mapNotNull { item ->
+        item.index.takeIf {
+            it < lineCount && item.size > 0 && item.offset + item.size > top && item.offset < bottom
+        }
+    }
 
 internal class LyricFlingBehavior(velocityThreshold: Float) : FlingBehavior {
     private val decay = exponentialDecay<Float>(
@@ -183,110 +198,190 @@ internal class LyricFlingBehavior(velocityThreshold: Float) : FlingBehavior {
     }
 }
 
-@Composable
-internal fun Modifier.lyricRowMotion(
-    lookahead: LookaheadScope,
-    generation: Int,
-    isBrowsing: () -> Boolean,
-    rowIndex: Int,
-    stagger: () -> LyricRowStagger?,
-): Modifier {
-    val scope = key(generation) { rememberCoroutineScope() }
-    val motion = remember(generation) { LyricRowMotion() }
-    fun Placeable.PlacementScope.animatedY(coordinates: LayoutCoordinates): Float {
-        val y = with(lookahead) {
-            lookaheadScopeCoordinates.localLookaheadPositionOf(coordinates).y
-        }
-        return motion.update(y, isBrowsing(), rowIndex, stagger, scope)
-    }
-    return approachLayout(
-        isMeasurementApproachInProgress = { false },
-        isPlacementApproachInProgress = { coordinates ->
-            animatedY(coordinates)
-            !motion.isIdle
-        },
-    ) { measurable, constraints ->
-        val placeable = measurable.measure(constraints)
-        layout(placeable.width, placeable.height) {
-            val coordinates = coordinates
-            if (coordinates == null) {
-                placeable.place(0, 0)
-            } else {
-                val y = with(lookahead) {
-                    lookaheadScopeCoordinates.localPositionOf(coordinates, Offset.Zero).y
-                }
-                placeable.place(0, (animatedY(coordinates) - y).roundToInt())
+internal class LyricRowsMotion(private val scope: CoroutineScope) {
+    private var lastLayout: LazyListLayoutInfo? = null
+    private var lastStagger: LyricRowStagger? = null
+    private var lastBrowsing = false
+    private val rows = mutableMapOf<Int, LyricRowMotion>()
+    private var orderedRows by mutableStateOf(emptyList<LyricRowMotion>())
+    private var movingBackward by mutableStateOf(false)
+    private val offsets by derivedStateOf(LyricOffsetEquality) {
+        val ordered = orderedRows
+        val backward = movingBackward
+        var limit = if (backward) Int.MAX_VALUE else Int.MIN_VALUE
+        IntArray(ordered.size).apply {
+            for (slot in if (backward) indices.reversed() else indices) {
+                // The measured slots are disjoint. Keep their offsets ordered while
+                // honoring the rows that started moving first in this direction.
+                val wanted = ordered[slot].offset.roundToInt()
+                limit = if (backward) minOf(limit, wanted) else maxOf(limit, wanted)
+                this[slot] = limit
             }
         }
     }
+
+    fun offset(
+        index: Int,
+        layout: LazyListLayoutInfo,
+        lineCount: Int,
+        browsing: Boolean,
+        stagger: LyricRowStagger?,
+    ): Int {
+        val previousLayout = lastLayout
+        if (layout !== previousLayout || browsing != lastBrowsing) {
+            val appliedStagger = stagger?.takeIf { it === lastStagger || it.canApply(layout) }
+            val newStagger = appliedStagger?.takeIf { it !== lastStagger && previousLayout != null && !browsing }
+            val delays = newStagger?.delays(layout, lineCount).orEmpty()
+            val travel = newStagger?.travelPx ?: 0
+            val reversing = newStagger != null && newStagger.movingBackward != movingBackward
+            val leadingRow = if (movingBackward) orderedRows.lastOrNull() else orderedRows.firstOrNull()
+            val leadingRowLeft = leadingRow != null && layout.visibleItemsInfo.none {
+                it.index == leadingRow.index && it.size > 0
+            }
+            val previousOffsets = if (reversing || leadingRowLeft) offsets else null
+            // Lay out insertions with their measured height on every frame. Only viewport
+            // travel needs a second animation on top of the list's own geometry.
+            val isReflow = appliedStagger === lastStagger && layout.visibleItemsInfo.any { item ->
+                rows[item.index]?.measuredHeight?.let { it != item.size } == true
+            }
+            val next = buildList {
+                for (item in layout.visibleItemsInfo) {
+                    if (item.index >= lineCount || item.size == 0) continue
+                    val y = item.offset.toFloat()
+                    val delay = delays[item.index]
+                    val row = rows.getOrPut(item.index) {
+                        // A newly measured row can participate in the destination viewport.
+                        LyricRowMotion(item.index, if (delay != null) y + travel else y)
+                    }
+                    row.measuredHeight = item.size
+                    row.update(
+                        y, browsing, isReflow, appliedStagger?.spring ?: LyricRowSpring, scope,
+                        isNewStagger = newStagger != null,
+                        delayMillis = delay ?: 0L,
+                        reversing = reversing,
+                        previousOffset = previousOffsets?.getOrNull(row.slot),
+                    )
+                    row.slot = size
+                    add(row)
+                }
+            }
+            val retained = next.mapTo(mutableSetOf()) { it.index }
+            rows.entries.removeAll { (rowIndex, row) ->
+                (rowIndex !in retained).also { if (it) row.cancel() }
+            }
+            orderedRows = next
+            if (appliedStagger != null) movingBackward = appliedStagger.movingBackward
+            lastLayout = layout
+            lastStagger = appliedStagger
+            lastBrowsing = browsing
+        }
+        return rows[index]?.let { offsets[it.slot] } ?: 0
+    }
 }
 
-private class LyricRowMotion {
-    private var animation: Animatable<Float, AnimationVector1D>? = null
-    private var pendingStart: Job? = null
-    private var activeMotion: Job? = null
+private class LyricRowMotion(val index: Int, initialY: Float) {
+    var slot = -1
+    var measuredHeight = 0
+    private var motion: Job? = null
+    private var pendingRetarget: Job? = null
+    private var pendingSpring = LyricRowSpring
     private var pendingDelayNanos = 0L
-    private var lastY = Float.NaN
-    private var dragShift = 0f
-    private var requestedY = Float.NaN
-    private var requestedSpring = LyricRowSpring
+    private var pendingElapsedNanos = 0L
+    private var motionVelocity = 0f
+    private var motionFrameNanos = AnimationConstants.UnspecifiedTime
+    private var lastY = initialY
+    private var layoutShift = 0f
+    private var animatedY by mutableFloatStateOf(initialY)
+    private var requestedY by mutableFloatStateOf(initialY)
 
-    val isIdle get() = animation?.isRunning != true &&
-        pendingStart?.isActive != true && activeMotion?.isActive != true
+    val offset get() = animatedY - requestedY
+
+    fun cancel() {
+        pendingRetarget?.cancel()
+        motion?.cancel()
+    }
 
     fun update(
         y: Float,
         isBrowsing: Boolean,
-        rowIndex: Int,
-        stagger: () -> LyricRowStagger?,
+        isReflow: Boolean,
+        spring: SpringSpec<Float>,
         scope: CoroutineScope,
-    ): Float {
-        // Move with the finger and fling, preserving any spring displacement already on screen.
-        if (isBrowsing && lastY.isFinite()) dragShift += y - lastY
+        isNewStagger: Boolean,
+        delayMillis: Long,
+        reversing: Boolean,
+        previousOffset: Int?,
+    ) {
+        // Follow the finger or a changing slot size without replaying that motion as a spring.
+        if (isBrowsing || isReflow) layoutShift += y - lastY
         lastY = y
-        val target = y - dragShift
-        val track = animation ?: Animatable(target, visibilityThreshold = 0.5f).also {
-            animation = it
-            requestedY = target
+        val target = y - layoutShift
+        // Losing a constraining neighbor can expose a different raw spring position.
+        // Start from the position that was actually drawn when the ordering constraint changes.
+        val constrained = previousOffset?.takeIf { abs(offset - it) > 0.5f }
+        if (constrained != null) {
+            motion?.cancel()
+            animatedY = requestedY + constrained
+            motionVelocity = 0f
         }
-        val waiting = pendingStart?.isActive == true
-        if (isBrowsing && waiting) {
-            pendingStart?.cancel()
-            pendingStart = null
-            requestedY = target
-            // Settle any existing displacement without starting a stale delayed follow.
-            activeMotion = scope.launch {
-                track.animateTo(target, LyricRowSpring, initialVelocity = track.velocity)
+        val targetChanged = abs(requestedY - target) > 0.25f
+        requestedY = target
+        if (isBrowsing && pendingRetarget != null) {
+            retarget(scope, LyricRowSpring, 0L)
+        } else if (isNewStagger && (targetChanged || reversing || constrained != null)) {
+            if (reversing) {
+                pendingRetarget?.cancel()
+                pendingRetarget = null
             }
-        } else if (abs(requestedY - target) > 0.25f) {
-            requestedY = target
-            val rowStagger = stagger()
-            val spring = rowStagger?.spring ?: LyricRowSpring
-            requestedSpring = spring
-            val scale = scope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
-            val delayNanos = ((rowStagger?.delayMillis(rowIndex) ?: 0L) * 1_000_000.0 * scale).toLong()
-            when {
-                waiting -> {
-                    // A nearby lyric boundary can replace the destination without postponing the start.
-                    pendingDelayNanos = minOf(pendingDelayNanos, delayNanos)
-                }
-                isBrowsing || track.isRunning || activeMotion?.isActive == true || delayNanos == 0L -> {
-                    activeMotion = scope.launch {
-                        track.animateTo(target, spring, initialVelocity = track.velocity)
-                    }
-                }
-                else -> {
-                    pendingDelayNanos = delayNanos
-                    pendingStart = scope.launch {
-                        val start = withFrameNanos { it }
-                        while (withFrameNanos { it } - start < pendingDelayNanos) Unit
-                        activeMotion = scope.launch {
-                            track.animateTo(requestedY, requestedSpring, initialVelocity = track.velocity)
-                        }
-                    }
-                }
-            }
+            retarget(scope, spring, delayMillis)
+        } else if ((targetChanged || constrained != null) && pendingRetarget == null) {
+            startMotion(scope, spring)
         }
-        return track.value + dragShift
+    }
+
+    private fun retarget(scope: CoroutineScope, spring: SpringSpec<Float>, delayMillis: Long) {
+        val scale = scope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+        val delayNanos = (delayMillis * 1_000_000.0 * scale).toLong()
+        if (delayNanos <= 0L) {
+            pendingRetarget?.cancel()
+            pendingRetarget = null
+            startMotion(scope, spring)
+            return
+        }
+
+        pendingSpring = spring
+        // Keep moving during the delay, and honor whichever cue calls for the earlier handoff.
+        if (pendingRetarget != null) {
+            pendingDelayNanos = minOf(pendingDelayNanos, pendingElapsedNanos + delayNanos)
+            return
+        }
+        pendingDelayNanos = delayNanos
+        pendingElapsedNanos = 0L
+        pendingRetarget = scope.launch {
+            val start = withFrameNanos { it }
+            while (pendingElapsedNanos < pendingDelayNanos) {
+                pendingElapsedNanos = withFrameNanos { it } - start
+            }
+            pendingRetarget = null
+            startMotion(scope, pendingSpring)
+        }
+    }
+
+    private fun startMotion(scope: CoroutineScope, spring: SpringSpec<Float>) {
+        val lastFrame = if (motion?.isActive == true) motionFrameNanos else AnimationConstants.UnspecifiedTime
+        motion?.cancel()
+        val initialVelocity = motionVelocity
+        val target = requestedY
+        if (animatedY == target && initialVelocity == 0f) return
+        motion = scope.launch {
+            val animation = AnimationState(animatedY, initialVelocity, lastFrameTimeNanos = lastFrame)
+            animation.animateTo(target, spring, sequentialAnimation = lastFrame != AnimationConstants.UnspecifiedTime) {
+                animatedY = value
+                motionVelocity = velocity
+                motionFrameNanos = lastFrameTimeNanos
+            }
+            motionVelocity = 0f
+            motionFrameNanos = AnimationConstants.UnspecifiedTime
+        }
     }
 }

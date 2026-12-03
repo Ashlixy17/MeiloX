@@ -7,12 +7,10 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.DragInteraction
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -62,6 +60,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -136,6 +136,8 @@ fun LyricScreen(
     onLongClick: (LyricSource) -> Unit,
     controlsVisible: Boolean,
     onToggleControls: ((Boolean) -> Unit)? = null,
+    controlsTapContainer: () -> LayoutCoordinates? = { null },
+    controlsHeightPx: Float = 0f,
     active: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     sourceBadgeEndOffset: Dp = 0.dp,
@@ -156,6 +158,7 @@ fun LyricScreen(
     centerMainLyric: Boolean = false,
     mainLyricAnchorFraction: Float? = null,
     floatingLyrics: Boolean = false,
+    regularLyricsLayout: Boolean = false,
 ) {
     val context = LocalContext.current
     val layoutDirection = LocalLayoutDirection.current
@@ -286,42 +289,51 @@ fun LyricScreen(
         }
     }
 
-    val revealControls = if (onToggleControls != null) {
-        Modifier.clickable(
-            indication = null,
-            interactionSource = remember { MutableInteractionSource() },
-        ) { onToggleControls(true) }
+    val revealControls = if (active && onToggleControls != null) {
+        Modifier.semantics {
+            onClick {
+                onToggleControls(true)
+                true
+            }
+        }
     } else Modifier
     Column(modifier.fillMaxSize().nestedScroll(nestedScrollConnection).then(revealControls)) {
         var badgeBounds by remember { mutableStateOf<Rect?>(null) }
-        var badgeHostCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
-        val controlsGesture = if (onToggleControls != null) {
+        var hostCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+        val currentTapContainer by rememberUpdatedState(controlsTapContainer)
+        val currentControlsHeightPx by rememberUpdatedState(controlsHeightPx)
+        val controlsGesture = if (active && onToggleControls != null) {
             Modifier.pointerInput(controlsVisible, onToggleControls, showSourceBadge) {
                 val badgeSlop = 12.dp.toPx()
+                val tapAreaExtension = 60.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(
                         requireUnconsumed = false,
                         pass = PointerEventPass.Initial,
                     )
-                    val lowerHalf = down.position.y >= size.height / 2f
+                    val container = currentTapContainer()?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                    val host = hostCoordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                    val tapY = container.localPositionOf(host, down.position).y
+                    val tapAreaTop = (container.size.height - currentControlsHeightPx - tapAreaExtension)
+                        .coerceAtLeast(0f)
                     val inBadge = showSourceBadge && badgeBounds?.inflate(badgeSlop)?.contains(down.position) == true
-                    var moved = false
-                    var released = false
-                    var pressed = true
-                    while (pressed && !released) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                            moved = true
-                        }
+                    if (tapY < tapAreaTop || inBadge) return@awaitEachGesture
+
+                    while (true) {
+                        // Claim the release before a lyric row can seek.
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.singleOrNull() ?: break
+                        if (change.id != down.id ||
+                            change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis ||
+                            (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                        ) break
                         if (change.changedToUpIgnoreConsumed()) {
-                            released = true
-                            if (lowerHalf && !moved && !inBadge && !change.isConsumed) {
+                            if (!change.isConsumed) {
                                 change.consume()
                                 onToggleControls(!controlsVisible)
                             }
+                            break
                         }
-                        pressed = event.changes.any { it.pressed }
                     }
                 }
             }
@@ -330,7 +342,7 @@ fun LyricScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .onGloballyPositioned { badgeHostCoordinates = it }
+                .onGloballyPositioned { hostCoordinates = it }
                 .then(if (floatingLyrics) Modifier.onSizeChanged { viewportHeightPx = it.height } else Modifier)
                 .then(controlsGesture),
         ) {
@@ -366,6 +378,7 @@ fun LyricScreen(
                             mainLyricAnchorOffset(
                                 lines[initialIndex], displayedLyrics.isVerbatim, mainTextStyle,
                                 romanizationEnabled, lyricWidthPx, textMeasurer, density, mainLyricAnchor,
+                                liftEnabled = liftEnabled, longToneEnabled = longToneEnabled,
                             ).roundToInt()
                         }
                         LazyListState(
@@ -381,6 +394,7 @@ fun LyricScreen(
                     var renderPosition by remember(player) { mutableIntStateOf(initialPosition.toInt()) }
                     var placementGeneration by remember(player) { mutableIntStateOf(0) }
                     var rowStagger by remember(player) { mutableStateOf<LyricRowStagger?>(null) }
+                    var tappedLineIndex by remember(player) { mutableStateOf<Int?>(null) }
                     val preparedLayouts = remember(lines, lyricWidthPx, mainTextStyle, romanizationEnabled, density) {
                         mutableStateOf(emptyMap<Int, PreparedLine>())
                     }
@@ -401,12 +415,15 @@ fun LyricScreen(
                                 manualScroll.followAfterManualScroll()
                             }
                         } finally {
+                            tappedLineIndex = null
                             manualScroll.onHidden()
                         }
                     }
                     LifecycleStartedEffect(player, keepAliveZonePx, focusOffsetPx, manualScroll, contentVisible, active, synchronizeEntryWithParent, hasKaraoke,
-                        mainLyricAnchor, lyricWidthPx, mainTextStyle, romanizationEnabled, displayedLyrics.isVerbatim, textMeasurer, density) {
+                        mainLyricAnchor, lyricWidthPx, mainTextStyle, romanizationEnabled, displayedLyrics.isVerbatim,
+                        textMeasurer, density, liftEnabled, longToneEnabled) {
                         if (!contentVisible || !active) return@LifecycleStartedEffect
+                        rowStagger = null
                         val skipEntryFade = enterAtFullAlpha
                         enterAtFullAlpha = false
                         var renderFrames: Job? = null
@@ -415,15 +432,19 @@ fun LyricScreen(
                             renderFrames = null
                         }
                         val wakeSignal = Channel<Unit>(Channel.CONFLATED)
-                        val manualWake = launch {
-                            snapshotFlow { manualScroll.isBrowsing }.collect { wakeSignal.trySend(Unit) }
+                        val followWake = launch {
+                            snapshotFlow { manualScroll.isBrowsing to tappedLineIndex }
+                                .collect { wakeSignal.trySend(Unit) }
                         }
                         var positionDiscontinuous = false
+                        var discontinuityGeneration = 0
                         val playerListener = object : Player.Listener {
                             override fun onEvents(player: Player, events: Player.Events) {
                                 // Keep the outgoing rows on their old clock until the jump commits.
                                 if (events.contains(Player.EVENT_POSITION_DISCONTINUITY)) {
+                                    if (!manualScroll.lineSelectionPending) tappedLineIndex = null
                                     positionDiscontinuous = true
+                                    discontinuityGeneration++
                                     if (hasFrameMotion) stopRenderFrames()
                                 }
                                 if (events.containsAny(
@@ -449,12 +470,15 @@ fun LyricScreen(
                             var positionedByCue = false
                             var previousPosition = initialPosition.toInt()
                             var sampledBoundary = Int.MIN_VALUE
+                            var sampledActiveLines = emptyList<Int>()
                             var sampledFocusIndex = 0
                             fun focusAt(position: Int): Int {
                                 val boundary = lyricMotionBoundaryIndex(motionBoundaries, position)
                                 if (boundary != sampledBoundary) {
                                     sampledBoundary = boundary
-                                    sampledFocusIndex = lyricFocusLineIndex(lines, position, accompanimentToMainMap)
+                                    sampledActiveLines = activeMainLyricLineIndices(lines, position, accompanimentToMainMap)
+                                    sampledFocusIndex = sampledActiveLines.firstOrNull()
+                                        ?: upcomingMainLyricLineIndex(lines, position)
                                 }
                                 return sampledFocusIndex
                             }
@@ -469,6 +493,14 @@ fun LyricScreen(
                             fun canTimeViewportFollow() = viewportCues.isNotEmpty() && !positionDiscontinuous &&
                                 !manualScroll.returnToPlaybackPending && !manualScroll.isBrowsing
                             fun viewportTargetAt(position: Int, focusIndex: Int): Int {
+                                tappedLineIndex?.let { tappedIndex ->
+                                    // Keep an explicitly selected duet partner in view while both
+                                    // partners remain active and playback would prefer the earlier row.
+                                    if (!manualScroll.isBrowsing && (manualScroll.lineSelectionPending ||
+                                            (tappedIndex != focusIndex && tappedIndex in sampledActiveLines))
+                                    ) return tappedIndex
+                                    tappedLineIndex = null
+                                }
                                 val positioned = positionedIndex ?: return focusIndex
                                 if (!canTimeViewportFollow() || position < previousPosition) {
                                     positionedByCue = false
@@ -479,9 +511,9 @@ fun LyricScreen(
                                     focusIndex, positioned, viewportCues[positioned]?.takeIf { foregroundFollowReady() },
                                     if (player.isPlaying) previousPosition else position, position, positionedByCue,
                                 )
-                                if (target > maxOf(positioned, focusIndex) &&
-                                    activeMainLyricLineIndices(lines, position, accompanimentToMainMap).size > 1
-                                ) return if (positionedByCue) positioned else focusIndex
+                                if (target > maxOf(positioned, focusIndex) && sampledActiveLines.size > 1) {
+                                    return if (positionedByCue) positioned else focusIndex
+                                }
                                 return target
                             }
                             val mainOffsets = mutableMapOf<Int, Int>()
@@ -489,16 +521,18 @@ fun LyricScreen(
                                 mainOffsets.getOrPut(index) {
                                     mainLyricAnchorOffset(lines[index], displayedLyrics.isVerbatim, mainTextStyle,
                                         romanizationEnabled, lyricWidthPx, textMeasurer, density, mainLyricAnchor,
-                                        preparedLayouts.value[index]).roundToInt()
+                                        preparedLayouts.value[index], liftEnabled, longToneEnabled).roundToInt()
                                 }
                             }
                             var initialPositionPending = true
                             while (true) {
+                                var sampledDiscontinuity = discontinuityGeneration
                                 var position = player.currentPosition.coerceAtLeast(0L).toInt()
                                 var focusIndex = focusAt(position)
                                 var targetIndex = viewportTargetAt(position, focusIndex)
                                 var advancedViewport = false
                                 var jumped = false
+                                var positionedExplicitSelection = false
                                 if (!manualScroll.isBrowsing &&
                                     (!listState.isScrollInProgress || manualScroll.returnToPlaybackPending) &&
                                     (targetIndex != positionedIndex || manualScroll.returnToPlaybackPending)
@@ -525,8 +559,13 @@ fun LyricScreen(
                                     val snap = firstIndex == null || shouldSnapLyricScroll(
                                         lines, firstIndex, targetIndex, fullLineCount.coerceAtLeast(1),
                                     )
+                                    var tappedLineAtScroll: Int? = null
+                                    var requestedStagger: LyricRowStagger? = null
                                     val positioned = runInterruptibleLyricJump(
-                                        restoreVisibility = { lyricAlpha.snapTo(1f) },
+                                        restoreVisibility = {
+                                            if (rowStagger === requestedStagger) rowStagger = null
+                                            lyricAlpha.snapTo(1f)
+                                        },
                                     ) {
                                         if (snap && lyricAlpha.value > 0f &&
                                             !(initialPositionPending && (synchronizeEntryWithParent || skipEntryFade))
@@ -535,11 +574,13 @@ fun LyricScreen(
                                             lyricAlpha.animateTo(0f, tween(120))
                                         }
                                         // Seeking may continue while the old lyrics fade out.
+                                        sampledDiscontinuity = discontinuityGeneration
                                         position = player.currentPosition.coerceAtLeast(0L).toInt()
                                         focusIndex = focusAt(position)
                                         targetIndex = viewportTargetAt(position, focusIndex)
                                         // A gesture may start during the fade. Leave it in control.
                                         if (!manualScroll.isBrowsing) {
+                                            tappedLineAtScroll = tappedLineIndex
                                             val anchor = anchorOffset(targetIndex)
                                             val previousIndex = positionedIndex
                                             val timingGap = if (hasKaraoke && !positionDiscontinuous &&
@@ -548,15 +589,15 @@ fun LyricScreen(
                                             ) {
                                                 lines[targetIndex].start.toLong() - lines[previousIndex].end
                                             } else null
-                                            rowStagger = lyricRowStagger(
+                                            requestedStagger = if (snap || initialPositionPending) null else lyricRowStagger(
                                                 listState.layoutInfo, keepAliveZonePx, targetIndex, focusOffsetPx - anchor,
                                                 lines.size,
                                                 isLineSelection = manualScroll.lineSelectionPending,
                                                 timedWordGapMillis = timingGap,
                                             )
+                                            rowStagger = requestedStagger
                                             publishFocus(position)
-                                            // A positional scroll forces a fresh lookahead layout for each row.
-                                            // Applying a raw delta can take LazyColumn's placement-only fast path.
+                                            // An item scroll forces remeasurement before the rows animate.
                                             listState.scrollToItem(targetIndex, anchor)
                                             if (snap || initialPositionPending) {
                                                 placementGeneration++
@@ -570,11 +611,16 @@ fun LyricScreen(
                                     if (positioned) {
                                         advancedViewport = targetIndex > (positionedIndex ?: targetIndex)
                                         positionedIndex = targetIndex
-                                        positionedByCue = targetIndex > focusIndex
-                                        manualScroll.onPlaybackPositioned()
+                                        positionedByCue = targetIndex > focusIndex && targetIndex != tappedLineAtScroll
+                                        if (tappedLineAtScroll == tappedLineIndex) {
+                                            positionedExplicitSelection = tappedLineAtScroll != null
+                                            manualScroll.onPlaybackPositioned()
+                                        }
                                     }
                                 }
-                                if (focusIndex == positionedIndex) positionDiscontinuous = false
+                                if (sampledDiscontinuity == discontinuityGeneration &&
+                                    (focusIndex == positionedIndex || positionedExplicitSelection)
+                                ) positionDiscontinuous = false
                                 publishFocus(position)
                                 if (hasFrameMotion) {
                                     val advancesOnFrames = player.isPlaying &&
@@ -611,7 +657,7 @@ fun LyricScreen(
                                 previousPosition = position
                                 val nextViewportCue = positionedIndex?.takeIf { canTimeViewportFollow() }?.let { index ->
                                     viewportCues[index]?.takeIf {
-                                        (it > position || (advancedViewport && positionedByCue)) && foregroundFollowReady()
+                                        (it > position || advancedViewport) && foregroundFollowReady()
                                     }
                                 }
                                 awaitLyricMotionUpdate(
@@ -624,7 +670,7 @@ fun LyricScreen(
                                 )
                             }
                         } finally {
-                            manualWake.cancel()
+                            followWake.cancel()
                             player.removeListener(playerListener)
                             // STOP or collapse can interrupt an entry or seek fade while
                             // the frame clock is paused. Restore the layer before resuming.
@@ -639,6 +685,7 @@ fun LyricScreen(
                             )
                             PlayerLyricsView(
                                 showTranslation = translationEnabled,
+                                regularLyricsLayout = regularLyricsLayout,
                                 showPhonetic = romanizationEnabled,
                                 isVerbatim = displayedLyrics.isVerbatim,
                                 listState = listState,
@@ -654,9 +701,13 @@ fun LyricScreen(
                                 longToneEnabled = longToneEnabled,
                                 onLineClicked = { line ->
                                     if (canActOnForegroundLyrics()) {
-                                        manualScroll.onLineSelected()
-                                        playerConnection.player.seekTo(line.start.toLong())
-                                        onToggleControls?.invoke(true)
+                                        val index = lines.indexOfFirst { it === line }
+                                        if (index >= 0) {
+                                            tappedLineIndex = index
+                                            manualScroll.onLineSelected()
+                                            playerConnection.player.seekTo(line.start.toLong())
+                                            onToggleControls?.invoke(true)
+                                        }
                                     }
                                 },
                                 onLinePressed = press@{ line ->
@@ -773,6 +824,7 @@ fun LyricScreen(
                         bottomFadeHeight = bottomFade,
                         controlsFadeRange = controlsFadeRange,
                         showUpcomingLine = showUpcomingLine,
+                        regularLyricsLayout = regularLyricsLayout,
                     )
                 }
             }
@@ -786,7 +838,7 @@ fun LyricScreen(
                         .offset {
                             val defaultX = sourceBadgeEndOffset.roundToPx()
                             val defaultY = -sourceBadgeBottomInset().roundToPx()
-                            val host = badgeHostCoordinates
+                            val host = hostCoordinates
                             val anchor = sourceBadgeAnchor
                             if (host == null || !host.isAttached) {
                                 IntOffset(defaultX, defaultY)
@@ -839,6 +891,7 @@ internal fun IncomingLyricLayer(
     bottomFadeHeight: Dp,
     controlsFadeRange: (Float) -> ClosedFloatingPointRange<Float>?,
     showUpcomingLine: Boolean? = null,
+    regularLyricsLayout: Boolean = false,
 ) {
     val lines = lyricData.lyricLine.lines
     if (lines.isEmpty()) return
@@ -864,6 +917,7 @@ internal fun IncomingLyricLayer(
             mainLyricAnchorOffset(
                 lines[initialIndex], lyricData.isVerbatim, normalTextStyle, romanizationEnabled,
                 lyricWidthPx, textMeasurer, density, mainLyricAnchor,
+                liftEnabled = liftEnabled, longToneEnabled = longToneEnabled,
             ).roundToInt()
         }
         LazyListState(
@@ -910,8 +964,9 @@ internal fun IncomingLyricLayer(
     }
     LifecycleStartedEffect(
         listState, mainLyricAnchor, density, textMeasurer, lyricData.isVerbatim,
-        normalTextStyle, romanizationEnabled, lyricOffset,
+        normalTextStyle, romanizationEnabled, lyricOffset, liftEnabled, longToneEnabled,
     ) {
+        rowStagger = null
         var previousIndex: Int? = null
         var previousWidth = -1
         snapshotFlow { lyricFocusLineIndex(lines, lyricTime, accompanimentOwners) to lyricWidthPx }
@@ -920,13 +975,14 @@ internal fun IncomingLyricLayer(
                     mainLyricAnchorOffset(
                         lines[index], lyricData.isVerbatim, normalTextStyle, romanizationEnabled,
                         width, textMeasurer, density, mainLyricAnchor,
+                        liftEnabled = liftEnabled, longToneEnabled = longToneEnabled,
                     ).roundToInt()
                 }
                 val last = previousIndex
                 val timingGap = if (hasKaraoke && width == previousWidth && last != null && index > last) {
                     lines[index].start.toLong() - lines[last].end
                 } else null
-                rowStagger = lyricRowStagger(
+                rowStagger = if (last == null) null else lyricRowStagger(
                     listState.layoutInfo, 0, index, with(density) { lyricOffset.roundToPx() } - anchor,
                     lines.size,
                     timedWordGapMillis = timingGap,
@@ -971,6 +1027,7 @@ internal fun IncomingLyricLayer(
         isolateFadeLayer = false,
         renderWindows = renderWindows,
         showUpcomingLine = showUpcomingLine,
+        regularLyricsLayout = regularLyricsLayout,
     )
 }
 
@@ -1010,6 +1067,8 @@ internal fun mainLyricAnchorOffset(
     density: Density,
     anchorFraction: Float = 0.5f,
     preparedLine: PreparedLine? = null,
+    liftEnabled: Boolean = true,
+    longToneEnabled: Boolean = true,
 ): Float = with(density) {
     val textWidth = (widthPx - 2 * 16.dp.roundToPx()).coerceAtLeast(1)
     if (line is KaraokeLine && isVerbatim) {
@@ -1017,21 +1076,9 @@ internal fun mainLyricAnchorOffset(
             line, textMeasurer, style, style.copy(fontSize = 18.sp), lyricPhoneticStyle(style),
             style, textWidth.toFloat(), density.density, showPhonetic, density.fontScale,
         )
-        var top = Float.POSITIVE_INFINITY
-        var bottom = Float.NEGATIVE_INFINITY
-        for (row in prepared.rows) {
-            for (run in row.runs) {
-                for (group in run.groups) {
-                    for (unit in group.units) {
-                        val textTop = unit.position.y + row.phoneticHeight
-                        top = minOf(top, textTop)
-                        bottom = maxOf(bottom, textTop + unit.text.height)
-                    }
-                }
-            }
-        }
-        val primaryAnchor = if (top.isFinite()) top + (bottom - top) * anchorFraction else 0f
-        return 8.dp.toPx() + primaryAnchor
+        return 8.dp.toPx() + playerKaraokePrimaryAnchor(
+            prepared.rows, density, anchorFraction, liftEnabled, longToneEnabled,
+        )
     }
     val text = when (line) {
         is SyncedLine -> line.content

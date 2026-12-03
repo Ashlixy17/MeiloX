@@ -66,6 +66,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasClickAction
@@ -578,7 +579,7 @@ class PlayerLyricsRenderingTest {
     }
 
     @Test
-    fun rapidKaraokeLinesDoNotRestartTheFarRowsStaggerDelay() {
+    fun rapidKaraokeLinesKeepMovingThroughStaggerHandoffs() {
         val lyrics = SyncedLyrics(lines = List(10) { index ->
             val start = index * 100
             KaraokeLine.MainKaraokeLine(
@@ -596,11 +597,13 @@ class PlayerLyricsRenderingTest {
             MaterialTheme {
                 val scope = rememberCoroutineScope()
                 val listState = rememberLazyListState()
+                val keepAliveZone = 48.dp
+                val keepAlivePx = with(LocalDensity.current) { keepAliveZone.roundToPx() }
                 followRow = { index ->
                     val line = lyrics.lines[index]
                     val gap = line.start.toLong() - lyrics.lines[index - 1].end
                     rowStagger.value = lyricRowStagger(
-                        listState.layoutInfo, 0, index, 0, lyrics.lines.size, timedWordGapMillis = gap,
+                        listState.layoutInfo, keepAlivePx, index, 0, lyrics.lines.size, timedWordGapMillis = gap,
                     )
                     position.value = line.start + 1
                     scope.launch { listState.scrollToItem(index) }
@@ -617,7 +620,7 @@ class PlayerLyricsRenderingTest {
                         translationLineTextStyle = TextStyle(fontSize = 12.sp),
                         useBlurEffect = false,
                         offset = 0.dp,
-                        keepAliveZone = 48.dp,
+                        keepAliveZone = keepAliveZone,
                         rowStagger = { rowStagger.value },
                         topFadeHeight = 0.dp,
                         bottomFadeHeight = 0.dp,
@@ -636,18 +639,280 @@ class PlayerLyricsRenderingTest {
         assertTrue(oneRow > 20f)
         compose.mainClock.autoAdvance = false
         try {
-            for (index in 1..3) {
-                compose.runOnIdle { followRow(index) }
-                compose.mainClock.advanceTimeBy(if (index == 3) 128 else 96)
-            }
-            // The original 250 ms delay has elapsed, while the latest request's 150 ms has not.
-            assertTrue("The downstream row should start during rapid retargeting", original - rowBottom(downstream) > 3f)
+            compose.runOnIdle { followRow(1) }
+            compose.mainClock.advanceTimeBy(336)
+            val beforeHandoff = rowBottom(downstream)
+            assertTrue("The downstream spring should be in motion", original - beforeHandoff in 2f..(oneRow - 2f))
+            compose.runOnIdle { followRow(2) }
+            compose.mainClock.advanceTimeByFrame()
+            assertTrue(
+                "A new target should not cause the downstream row to jump",
+                kotlin.math.abs(beforeHandoff - rowBottom(downstream)) < oneRow / 3,
+            )
+            compose.mainClock.advanceTimeBy(64)
+            assertTrue("The active spring should keep moving through the new delay", beforeHandoff - rowBottom(downstream) > 2f)
+            compose.runOnIdle { followRow(3) }
 
             compose.mainClock.advanceTimeBy(2_000)
             assertEquals(3 * oneRow, original - rowBottom(downstream), 1.5f)
         } finally {
             compose.mainClock.autoAdvance = true
         }
+    }
+
+    @Test
+    fun waitingAndBackingVocalsKeepAdjacentLyricRowsSeparate() {
+        val backing = KaraokeLine.AccompanimentKaraokeLine(
+            syllables = listOf(KaraokeSyllable(
+                "Hold this softly while the other voices answer the melody",
+                11_800,
+                12_600,
+            )),
+            translation = "Backing vocal",
+            alignment = KaraokeAlignment.Start,
+            start = 11_800,
+            end = 12_600,
+        )
+        val ranges = listOf(
+            0 to 1_000, 1_000 to 2_000, 10_000 to 11_000,
+            11_000 to 13_500, 13_500 to 15_000, 15_000 to 16_000,
+        )
+        val lyrics = SyncedLyrics(lines = ranges.mapIndexed { index, (start, end) ->
+            KaraokeLine.MainKaraokeLine(
+                syllables = listOf(KaraokeSyllable("Sing", start, end)),
+                translation = "Lead $index",
+                alignment = KaraokeAlignment.Start,
+                start = start,
+                end = end,
+                accompanimentLines = if (index == 3) listOf(backing) else null,
+            )
+        })
+        val position = mutableStateOf(1_500)
+        val stagger = mutableStateOf<LyricRowStagger?>(null)
+        lateinit var follow: (Int) -> Unit
+        compose.setContent {
+            MaterialTheme {
+                val listState = rememberLazyListState(initialFirstVisibleItemIndex = 1)
+                val scope = rememberCoroutineScope()
+                follow = { index ->
+                    stagger.value = lyricRowStagger(listState.layoutInfo, 0, index, 0, lyrics.lines.size)
+                    scope.launch { listState.scrollToItem(index) }
+                }
+                Box(Modifier.width(276.dp).height(460.dp)) {
+                    PlayerLyricsView(
+                        listState = listState,
+                        lyrics = lyrics,
+                        currentPosition = { position.value },
+                        onLineClicked = {},
+                        onLinePressed = {},
+                        isManualScrolling = false,
+                        normalLineTextStyle = TextStyle(fontSize = 24.sp),
+                        accompanimentLineTextStyle = TextStyle(fontSize = 24.sp),
+                        translationLineTextStyle = TextStyle(fontSize = 14.sp),
+                        offset = 48.dp,
+                        keepAliveZone = 64.dp,
+                        rowStagger = { stagger.value },
+                        useBlurEffect = false,
+                        precomputeLineLayouts = false,
+                    )
+                }
+            }
+        }
+
+        fun row(index: Int) = compose.onNode(hasClickAction() and hasText("Lead $index"))
+        val backingText = compose.onAllNodes(hasText("Backing vocal"), useUnmergedTree = true)
+
+        fun checkFrames(startMs: Int, firstRow: Int, followingRow: Int? = null) {
+            repeat(20) { frame ->
+                val time = startMs + frame * 16
+                compose.runOnIdle {
+                    position.value = time
+                    if (frame == 0 && followingRow != null) follow(followingRow)
+                }
+                compose.mainClock.advanceTimeByFrame()
+                // The focus animation scales each row around its bottom edge.
+                val rows = (firstRow..firstRow + 2).map { row(it).getBoundsInRoot() }
+                assertTrue("At $time ms, all tracked rows must be visible", rows.all { it.bottom > it.top })
+                rows.zipWithNext().forEachIndexed { index, (upper, lower) ->
+                    assertTrue(
+                        "At $time ms, row ${firstRow + index} bottom ${upper.bottom} overlaps " +
+                            "the following row top ${lower.top}",
+                        upper.bottom.value <= lower.top.value + 0.5f,
+                    )
+                }
+                if (firstRow == 3) {
+                    val backingBounds = backingText.fetchSemanticsNodes().singleOrNull()?.boundsInRoot
+                    val followingBounds = row(4).fetchSemanticsNode().boundsInRoot
+                    if (backingBounds != null && !backingBounds.isEmpty && !followingBounds.isEmpty) {
+                        assertTrue(
+                            "At $time ms, the visible backing vocal overlaps the following lead",
+                            backingBounds.bottom <= followingBounds.top + 1f,
+                        )
+                    }
+                }
+            }
+        }
+
+        compose.onNodeWithText("Lead 3").assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        try {
+            checkFrames(startMs = 2_000, firstRow = 2, followingRow = 2)
+            checkFrames(startMs = 9_780, firstRow = 2)
+            checkFrames(startMs = 11_200, firstRow = 3, followingRow = 3)
+            compose.mainClock.advanceTimeBy(640)
+            compose.onNodeWithText("Backing vocal", useUnmergedTree = true).assertIsDisplayed()
+            checkFrames(startMs = 13_500, firstRow = 3)
+            compose.mainClock.advanceTimeBy(640)
+            compose.onNodeWithText("Backing vocal", useUnmergedTree = true).assertDoesNotExist()
+            checkFrames(startMs = 11_200, firstRow = 3, followingRow = 2)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun backingVocalFadeKeepsBothTextBandsIntact() {
+        val after = KaraokeLine.AccompanimentKaraokeLine(
+            syllables = listOf(KaraokeSyllable("MMMM", 1_500, 2_500)),
+            translation = "MMMM",
+            alignment = KaraokeAlignment.End,
+            start = 1_500,
+            end = 2_500,
+        )
+        val before = after.copy(
+            syllables = listOf(KaraokeSyllable("MMMM", 500, 950)),
+            alignment = KaraokeAlignment.Start,
+            start = 500,
+            end = 950,
+        )
+        val lead = KaraokeLine.MainKaraokeLine(
+            syllables = listOf(KaraokeSyllable("I", 1_000, 2_000)),
+            translation = null,
+            alignment = KaraokeAlignment.Start,
+            start = 1_000,
+            end = 2_000,
+            accompanimentLines = listOf(before, after),
+        )
+        val selected = mutableStateOf(true)
+        compose.setContent {
+            MaterialTheme {
+                Box(
+                    Modifier.width(260.dp).height(240.dp).background(Color.Black)
+                        .testTag("backing-vocal-fade"),
+                ) {
+                    PlayerKaraokeLineText(
+                        line = lead,
+                        currentTimeProvider = { 4_000 },
+                        normalLineTextStyle = TextStyle(fontSize = 24.sp),
+                        accompanimentLineTextStyle = TextStyle(fontSize = 34.sp, fontWeight = FontWeight.Bold),
+                        translationTextStyle = TextStyle(fontSize = 26.sp, fontWeight = FontWeight.Bold),
+                        liftEnabled = false,
+                        isSelected = selected.value,
+                    )
+                }
+            }
+        }
+
+        data class Ink(val peak: Float, val height: Int, val bands: Int)
+        fun backingInk(): List<Ink> {
+            val pixels = compose.onNodeWithTag("backing-vocal-fade").captureToImage().toPixelMap()
+            val width = pixels.width
+            // Distinct slices capture the left and right backing text, clear of the short lead.
+            val backingColumns = listOf(width / 5 until width / 3, width * 4 / 5 until width * 9 / 10)
+            return backingColumns.map { columns ->
+                val rowPeaks = FloatArray(pixels.height) { y -> columns.maxOf { x -> pixels[x, y].red } }
+                val peak = rowPeaks.max()
+                val rows = rowPeaks.indices.filter { rowPeaks[it] > maxOf(2f / 255f, peak * 0.12f) }
+                if (rows.isEmpty()) Ink(peak, 0, 0)
+                else Ink(peak, rows.last() - rows.first() + 1, 1 + rows.zipWithNext().count { (a, b) -> b > a + 1 })
+            }
+        }
+
+        val placements = listOf("before", "after")
+        val full = backingInk()
+        full.forEachIndexed { index, ink ->
+            assertTrue("The ${placements[index]} reference needs lyrics and translation", ink.bands >= 2)
+        }
+
+        fun checkFade(show: Boolean) {
+            compose.runOnIdle { selected.value = show }
+            val partialFrames = IntArray(full.size)
+            for (frame in 0 until 68) {
+                compose.mainClock.advanceTimeByFrame()
+                val opacities = backingInk().mapIndexed { index, ink ->
+                    val reference = full[index]
+                    val opacity = ink.peak / reference.peak
+                    if (opacity in 0.24f..0.85f) {
+                        partialFrames[index]++
+                        assertTrue(
+                            "Backing ${placements[index]} enter=$show frame=$frame is sliced: $ink, full=$reference",
+                            ink.bands >= 2 && ink.height >= reference.height * 0.86f,
+                        )
+                    }
+                    opacity
+                }
+                val finished = opacities.all { if (show) it >= 0.97f else it <= 0.04f }
+                if (partialFrames.all { it > 0 } && finished) break
+            }
+            partialFrames.forEachIndexed { index, count ->
+                assertTrue("Backing ${placements[index]} enter=$show must render at an intermediate opacity", count > 0)
+            }
+        }
+
+        compose.mainClock.autoAdvance = false
+        try {
+            checkFade(show = false)
+            compose.mainClock.advanceTimeBy(800)
+            assertEquals("The backing text must disappear after exit", listOf(0, 0), backingInk().map { it.height })
+            checkFade(show = true)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun waitingDotsStayCenteredBetweenLyricRows() {
+        val lyrics = SyncedLyrics(lines = listOf(
+            SyncedLine("MMMM", null, 1_000, 2_000),
+            SyncedLine("MMMM", null, 9_000, 10_000),
+        ))
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.width(260.dp).height(230.dp).background(Color.Black).testTag("waiting-lyrics")) {
+                    PlayerLyricsView(
+                        listState = rememberLazyListState(),
+                        lyrics = lyrics,
+                        currentPosition = { 6_500 },
+                        onLineClicked = {},
+                        onLinePressed = {},
+                        isManualScrolling = false,
+                        normalLineTextStyle = TextStyle(fontSize = 26.sp, fontWeight = FontWeight.Bold),
+                        textColor = Color.Red,
+                        blendMode = BlendMode.SrcOver,
+                        offset = 0.dp,
+                        keepAliveZone = 0.dp,
+                        topFadeHeight = 0.dp,
+                        bottomFadeHeight = 0.dp,
+                        useBlurEffect = false,
+                    )
+                }
+            }
+        }
+        val pixels = compose.onNodeWithTag("waiting-lyrics").captureToImage().toPixelMap()
+        val dotRows = (0 until pixels.height).filter { y ->
+            (0 until pixels.width).any { x -> pixels[x, y].green > 0.2f }
+        }
+        assertTrue("The waiting dots should be visible", dotRows.isNotEmpty())
+        fun hasLyricInk(y: Int) = (0 until pixels.width).any { x ->
+            val pixel = pixels[x, y]
+            pixel.red > 0.2f && pixel.green < 0.1f
+        }
+        val upperEdge = (0 until dotRows.first()).last(::hasLyricInk)
+        val lowerEdge = (dotRows.last() + 1 until pixels.height).first(::hasLyricInk)
+        val midpoint = (upperEdge + lowerEdge) / 2f
+        val dotCenter = (dotRows.first() + dotRows.last()) / 2f
+        val tolerancePx = 3.5f * pixels.width / 260f
+        assertEquals("The dot center should bisect the visible gap", midpoint, dotCenter, tolerancePx)
     }
 
     @Test
@@ -1185,9 +1450,18 @@ class PlayerLyricsRenderingTest {
             val left = (caption.position.x + caption.phoneticPosition.x).toInt()
             val right = left + requireNotNull(caption.phonetic).size.width
             val columns = (left - 4).coerceAtLeast(0) until (right + 4).coerceAtMost(width)
-            (0 until height).filter { y ->
+            val captionRows = (0 until height).filter { y ->
                 columns.any { x -> withCaptions[y * width + x] != withoutCaptions[y * width + x] }
             }
+            val lyricTop = (0 until height).first { y ->
+                columns.any { x -> withoutCaptions[y * width + x] ushr 24 != 0 }
+            }
+            val gap = lyricTop - captionRows.last() - 1
+            assertTrue("The word must leave space below its inline caption while lifting", gap > 0)
+            if (caption === captions.first()) {
+                assertTrue("The caption must sit close to the lifting text, measured gap: $gap px", gap <= 8)
+            }
+            captionRows
         }
         val (lifting, upcoming) = occupiedRows
         assertTrue("Both inline captions must have visible glyphs", lifting.size > 4 && upcoming.size > 4)

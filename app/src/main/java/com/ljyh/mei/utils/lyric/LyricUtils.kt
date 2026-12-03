@@ -1,6 +1,8 @@
 package com.ljyh.mei.utils.lyric
 
 import com.ljyh.mei.data.model.availableLrc
+import com.ljyh.mei.data.model.wordTimedRomanization
+import com.ljyh.mei.data.model.wordTimedTranslation
 import com.ljyh.mei.ui.model.LyricData
 import com.ljyh.mei.ui.model.LyricSource
 import com.ljyh.mei.ui.model.LyricSourceData
@@ -95,14 +97,13 @@ fun mergeLyrics(sources: List<LyricSourceData>, isPureMusic: Boolean = false): L
         val n = neteaseSource.lyric
         val yrc = n.yrc?.lyric
         if (!yrc.isNullOrBlank()) {
-            val translation = n.ytlrc?.lyric ?: n.tlyric?.lyric
             val yrcContent = yrc.trim()
             val hasYrcLines = yrcContent.lines().any { line ->
                 val trimmed = line.trim()
                 trimmed.startsWith("[") && trimmed.contains("]") && trimmed.contains("(")
             }
             if (hasYrcLines) {
-                val parsed = attachPhonetics(YRCParser.parse(yrc, translation), n.romalrc?.lyric)
+                val parsed = attachPhonetics(YRCParser.parse(yrc, n.wordTimedTranslation), n.wordTimedRomanization)
                 if (parsed.lines.isNotEmpty()) {
                     Timber.tag("LyricUtils").d("yrc")
                     return LyricData(

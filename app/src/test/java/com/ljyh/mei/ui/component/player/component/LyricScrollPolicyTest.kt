@@ -114,11 +114,11 @@ class LyricScrollPolicyTest {
     }
 
     @Test
-    fun viewportAnticipationRequiresForwardPlaybackAcrossTheCue() {
+    fun viewportAnticipationRequiresForwardPlaybackAtOrAfterTheCue() {
         assertEquals(0, timedWordViewportTarget(0, 0, 11_501, 11_484, 11_500))
         assertEquals(1, timedWordViewportTarget(0, 0, 11_501, 11_500, 11_501))
         assertEquals(0, timedWordViewportTarget(0, 0, 11_501, 11_501, 11_501))
-        assertEquals(0, timedWordViewportTarget(0, 0, 11_501, 11_600, 11_616))
+        assertEquals(1, timedWordViewportTarget(0, 0, 11_501, 11_600, 11_616))
     }
 
     @Test

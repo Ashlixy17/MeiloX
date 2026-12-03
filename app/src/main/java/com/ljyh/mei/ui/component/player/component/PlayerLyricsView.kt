@@ -24,7 +24,6 @@ package com.ljyh.mei.ui.component.player.component
 import android.text.TextDirectionHeuristics
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalAnimationApi
-import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -51,8 +50,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -75,7 +76,6 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -100,8 +100,6 @@ import com.mocharealm.accompanist.lyrics.core.model.SyncedLyrics
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeAlignment
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeLine
 import com.mocharealm.accompanist.lyrics.core.model.synced.SyncedLine
-import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.KaraokeBreathingDots
-import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.KaraokeBreathingDotsDefaults
 import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.SyncedLineText
 import com.mocharealm.accompanist.lyrics.ui.preparation.PreparedLine
 import kotlinx.coroutines.Dispatchers
@@ -121,6 +119,7 @@ private const val DimLyricBrightness = 0.4f
 private const val BrowsingLyricBrightness = 0.72f
 private const val LyricBrightnessSteps = 96
 private const val MaxLyricBlurDistance = 4
+private val LyricRowSeparation = 1.dp
 private const val LyricBlurStepsPerPx = 2
 private const val MaxCachedLyricBlurPx = 24
 // Brightness and blur share the native row-focus timing curve.
@@ -183,7 +182,7 @@ internal fun lyricControlsFadeBrush(
  * Renders lyrics while the caller owns automatic scrolling and manual browsing state.
  * A non-null [showUpcomingLine] limits the floating window to the focused rows and optionally one upcoming row.
  */
-@OptIn(ExperimentalAnimationApi::class, ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalAnimationApi::class)
 @Composable
 internal fun PlayerLyricsView(
     listState: LazyListState,
@@ -205,7 +204,6 @@ internal fun PlayerLyricsView(
         textMotion = TextMotion.Animated,
     ),
     textColor: Color = Color.White,
-    breathingDotsDefaults: KaraokeBreathingDotsDefaults = KaraokeBreathingDotsDefaults(),
     phoneticTextStyle: TextStyle = lyricPhoneticStyle(normalLineTextStyle),
     blendMode: BlendMode = BlendMode.Plus,
     useBlurEffect: Boolean = true,
@@ -236,6 +234,7 @@ internal fun PlayerLyricsView(
     hdrAccent: PlayerLyricHdrAccent? = null,
     renderWindows: List<KaraokeRenderTimeWindow?>? = null,
     showUpcomingLine: Boolean? = null,
+    regularLyricsLayout: Boolean = false,
 ) {
     val stableNormalTextStyle = remember(normalLineTextStyle) { normalLineTextStyle }
     val stableAccompanimentTextStyle =
@@ -247,6 +246,8 @@ internal fun PlayerLyricsView(
     val stableBlendMode = remember(blendMode) { blendMode }
     val browsing = isBrowsing()
     val inactiveRowBrightness = if (browsing) BrowsingLyricBrightness else DimLyricBrightness
+    val interludeSpacing = if (regularLyricsLayout) 40.dp else 25.dp
+    val accompanimentSpacing = if (regularLyricsLayout) 30.dp else 15.dp
 
     val textMeasurer = rememberTextMeasurer()
     val warmupTextMeasurer = rememberTextMeasurer(cacheSize = 0)
@@ -320,269 +321,202 @@ internal fun PlayerLyricsView(
         }
     }
 
-    val currentLyrics = lyrics
-    val lyricsTransition = updateTransition(lyrics to isVerbatim, label = "Lyrics content")
+    val currentLyrics = lyrics to isVerbatim
+    val lyricsTransition = updateTransition(currentLyrics, label = "Lyrics content")
     val settledAccent = hdrAccent?.takeIf {
         !lyricsTransition.isRunning && lyricsTransition.currentState == lyricsTransition.targetState
     }
-    LookaheadScope {
-        lyricsTransition.Crossfade { (lyrics, isVerbatim) ->
-            Box(modifier = modifier.clipToBounds()) {
-                LazyColumn(
-                    state = listState,
-                    flingBehavior = flingBehavior,
-                    userScrollEnabled = isInteractive,
-                    modifier = listModifier
-                        .fillMaxSize()
-                        .then(contentModifier)
-                        .onSizeChanged { listWidth = it.width }
-                        .then(
-                            if (settledAccent != null) {
-                                Modifier.onGloballyPositioned(settledAccent::positionViewport)
-                            } else Modifier,
+    lyricsTransition.Crossfade { (lyrics, isVerbatim) ->
+        Box(modifier = modifier.clipToBounds()) {
+            val motionScope = key(placementGeneration) { rememberCoroutineScope() }
+            val rowMotion = remember(motionScope) { LyricRowsMotion(motionScope) }
+            val isCurrentLyrics = lyrics == currentLyrics.first && isVerbatim == currentLyrics.second
+            LazyColumn(
+                state = listState,
+                flingBehavior = flingBehavior,
+                userScrollEnabled = isInteractive,
+                modifier = listModifier
+                    .fillMaxSize()
+                    .then(contentModifier)
+                    .onSizeChanged { listWidth = it.width }
+                    .then(
+                        if (settledAccent != null) {
+                            Modifier.onGloballyPositioned(settledAccent::positionViewport)
+                        } else Modifier,
+                    )
+                    .then(
+                        if (isolateFadeLayer) Modifier.graphicsLayer {
+                            compositingStrategy = CompositingStrategy.Offscreen
+                        } else Modifier,
+                    )
+                    .drawWithCache {
+                        val edgeBrush = lyricEdgeFadeBrush(
+                            size.height, topFadeHeight.toPx(), bottomFadeHeight.toPx(),
                         )
-                        .then(
-                            if (isolateFadeLayer) Modifier.graphicsLayer {
-                                compositingStrategy = CompositingStrategy.Offscreen
-                            } else Modifier,
-                        )
-                        .drawWithCache {
-                            val edgeBrush = lyricEdgeFadeBrush(
-                                size.height, topFadeHeight.toPx(), bottomFadeHeight.toPx(),
-                            )
-                            var cachedControlsStops = Offset.Unspecified
-                            var cachedControlsBrush: Brush? = null
-                            onDrawWithContent {
-                                if (size.width <= 0f || size.height <= 0f) return@onDrawWithContent
-                                // Bound keep-alive rows to the fade rect even when reusing an ancestor
-                                // offscreen layer so contentModifier translations cannot expose unmasked rows.
-                                clipRect {
-                                    this@onDrawWithContent.drawContent()
-                                    if (edgeBrush != null) {
-                                        drawRect(
-                                            brush = edgeBrush,
-                                            blendMode = BlendMode.DstIn
+                        var cachedControlsStops = Offset.Unspecified
+                        var cachedControlsBrush: Brush? = null
+                        onDrawWithContent {
+                            if (size.width <= 0f || size.height <= 0f) return@onDrawWithContent
+                            // Bound keep-alive rows to the fade rect even when reusing an ancestor
+                            // offscreen layer so contentModifier translations cannot expose unmasked rows.
+                            clipRect {
+                                this@onDrawWithContent.drawContent()
+                                if (edgeBrush != null) {
+                                    drawRect(
+                                        brush = edgeBrush,
+                                        blendMode = BlendMode.DstIn
+                                    )
+                                }
+                                val controlsRange = controlsFadeRange(size.height)
+                                if (controlsRange != null && controlsRange.start < size.height &&
+                                    controlsRange.endInclusive > controlsRange.start
+                                ) {
+                                    val stops = Offset(controlsRange.start, controlsRange.endInclusive)
+                                    if (cachedControlsStops != stops) {
+                                        cachedControlsStops = stops
+                                        cachedControlsBrush = Brush.verticalGradient(
+                                            colors = listOf(Color.Black, Color.Transparent),
+                                            startY = controlsRange.start,
+                                            endY = controlsRange.endInclusive,
                                         )
                                     }
-                                    val controlsRange = controlsFadeRange(size.height)
-                                    if (controlsRange != null && controlsRange.start < size.height &&
-                                        controlsRange.endInclusive > controlsRange.start
-                                    ) {
-                                        val stops = Offset(controlsRange.start, controlsRange.endInclusive)
-                                        if (cachedControlsStops != stops) {
-                                            cachedControlsStops = stops
-                                            cachedControlsBrush = Brush.verticalGradient(
-                                                colors = listOf(Color.Black, Color.Transparent),
-                                                startY = controlsRange.start,
-                                                endY = controlsRange.endInclusive,
-                                            )
-                                        }
-                                        cachedControlsBrush?.let { brush ->
-                                            drawRect(brush = brush, blendMode = BlendMode.DstIn)
-                                        }
+                                    cachedControlsBrush?.let { brush ->
+                                        drawRect(brush = brush, blendMode = BlendMode.DstIn)
                                     }
                                 }
                             }
                         }
-                        .layout { measurable, constraints ->
-                            val extraHeightPx = (keepAliveZone * 2).roundToPx()
+                    }
+                    .layout { measurable, constraints ->
+                        val extraHeightPx = (keepAliveZone * 2).roundToPx()
 
-                            val placeable = measurable.measure(
-                                constraints.copy(
-                                    maxHeight = constraints.maxHeight + extraHeightPx
-                                )
+                        val placeable = measurable.measure(
+                            constraints.copy(
+                                maxHeight = constraints.maxHeight + extraHeightPx
                             )
+                        )
 
-                            layout(constraints.maxWidth, constraints.maxHeight) {
-                                placeable.place(0, -(keepAliveZone.roundToPx()))
-                            }
-                        },
-                    contentPadding = PaddingValues(vertical = stableOffset + keepAliveZone)
-                ) {
-                    itemsIndexed(
-                        items = lyrics.lines,
-                        key = { index, line -> "${line.start}-${line.end}-$index" }
-                    ) { index, line ->
-                        val isCurrentFocusLine by remember(lyricsFocusState, index) {
-                            derivedStateOf { index in lyricsFocusState.value.allIndices }
+                        layout(constraints.maxWidth, constraints.maxHeight) {
+                            placeable.place(0, -(keepAliveZone.roundToPx()))
                         }
-                        val visibleInFloatingWindow = if (showUpcomingLine == null) true else {
-                            val visible by remember(lyricsFocusState, index) {
-                                derivedStateOf {
-                                    val focus = lyricsFocusState.value
-                                    index == focus.firstIndex || index in focus.allIndices || index == focus.upcomingIndex
-                                }
+                    },
+                contentPadding = PaddingValues(vertical = stableOffset + keepAliveZone)
+            ) {
+                itemsIndexed(
+                    items = lyrics.lines,
+                    key = { index, line -> "${line.start}-${line.end}-$index" }
+                ) { index, line ->
+                    val isCurrentFocusLine by remember(lyricsFocusState, index) {
+                        derivedStateOf { index in lyricsFocusState.value.allIndices }
+                    }
+                    val visibleInFloatingWindow = if (showUpcomingLine == null) true else {
+                        val visible by remember(lyricsFocusState, index) {
+                            derivedStateOf {
+                                val focus = lyricsFocusState.value
+                                index == focus.firstIndex || index in focus.allIndices || index == focus.upcomingIndex
                             }
-                            visible
                         }
-                        val isLineRtl =
-                            when (line) {
-                                is KaraokeLine -> {
-                                    remember(line.syllables) {
-                                        line.syllables.joinToString("") { it.content }.isLyricRtl()
-                                    }
-                                }
-
-                                else -> false
-                            }
-                        val isLineRightAligned = when (line) {
+                        visible
+                    }
+                    val isLineRtl =
+                        when (line) {
                             is KaraokeLine -> {
-                                remember { line.alignment == KaraokeAlignment.End }
+                                remember(line.syllables) {
+                                    line.syllables.joinToString("") { it.content }.isLyricRtl()
+                                }
                             }
 
                             else -> false
                         }
-                        val isVisualRightAligned = remember(isLineRightAligned, isLineRtl) {
-                            if (isLineRightAligned) !isLineRtl
-                            else isLineRtl
+                    val isLineRightAligned = when (line) {
+                        is KaraokeLine -> {
+                            remember { line.alignment == KaraokeAlignment.End }
                         }
 
-                        val distanceWeightState = remember(lyricsFocusState, index) {
+                        else -> false
+                    }
+                    val isVisualRightAligned = remember(isLineRightAligned, isLineRtl) {
+                        if (isLineRightAligned) !isLineRtl
+                        else isLineRtl
+                    }
+
+                    val distanceWeightState = remember(lyricsFocusState, index) {
+                        derivedStateOf {
+                            val focus = lyricsFocusState.value
+                            val start = focus.allIndices.firstOrNull() ?: focus.firstIndex
+                            val end = focus.allIndices.lastOrNull() ?: focus.firstIndex
+                            maxOf(0, start - index, index - end)
+                        }
+                    }
+
+                    val blurDistance by remember(distanceWeightState) {
+                        derivedStateOf {
+                            distanceWeightState.value.coerceAtMost(MaxLyricBlurDistance)
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .layout { measurable, constraints ->
+                                val row = measurable.measure(constraints)
+                                layout(row.width, row.height) {
+                                    val y = if (isCurrentLyrics) rowMotion.offset(
+                                        index, listState.layoutInfo, lyrics.lines.size,
+                                        isBrowsing() || isManualScrolling, rowStagger(),
+                                    ) else 0
+                                    row.place(0, y)
+                                }
+                            }
+                            .padding(bottom = if (line is KaraokeLine.AccompanimentKaraokeLine) 0.dp else LyricRowSeparation)
+                            // Preserve row measurements so revealing a line cannot shift the scroll target.
+                            .then(
+                                if (visibleInFloatingWindow) Modifier
+                                else Modifier.drawWithContent {}.clearAndSetSemantics { hideFromAccessibility() },
+                            ),
+                        horizontalAlignment = if (isVisualRightAligned) Alignment.End else Alignment.Start
+                    ) {
+                        val quietInterval by remember(lyricsFocusState, index, lyrics, isCurrentLyrics) {
                             derivedStateOf {
                                 val focus = lyricsFocusState.value
-                                val start = focus.allIndices.firstOrNull() ?: focus.firstIndex
-                                val end = focus.allIndices.lastOrNull() ?: focus.firstIndex
-                                maxOf(0, start - index, index - end)
+                                focus.quietInterval.takeIf { index == focus.firstIndex && isCurrentLyrics }
                             }
                         }
-
-                        val blurDistance by remember(distanceWeightState) {
-                            derivedStateOf {
-                                distanceWeightState.value.coerceAtMost(MaxLyricBlurDistance)
+                        quietInterval?.let { interval ->
+                            val previousTextLine = remember(lyrics.lines, index) {
+                                (index - 1 downTo 0).firstNotNullOfOrNull { previousIndex ->
+                                    lyrics.lines[previousIndex].takeUnless { it is KaraokeLine.AccompanimentKaraokeLine }
+                                }
                             }
+                            val trailingTextPadding = (if (previousTextLine is SyncedLine) 12.dp else 8.dp) + LyricRowSeparation
+                            val leadingTextPadding = if (line is SyncedLine) 12.dp else 8.dp
+                            val centerOffset = if (previousTextLine == null) 0.dp
+                                else (leadingTextPadding - trailingTextPadding) / 2
+                            LyricWaitingDots(
+                                interval = interval,
+                                currentTime = renderTimeProvider,
+                                alignment = when (val alignmentLine = previousTextLine ?: line) {
+                                    is KaraokeLine -> alignmentLine.alignment
+                                    is SyncedLine -> if (alignmentLine.content.isLyricRtl()) KaraokeAlignment.End
+                                        else KaraokeAlignment.Start
+                                    else -> KaraokeAlignment.Start
+                                },
+                                centerOffset = centerOffset,
+                                lineSpacing = interludeSpacing,
+                            )
                         }
 
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .lyricRowMotion(
-                                    this@LookaheadScope,
-                                    generation = placementGeneration,
-                                    isBrowsing = { isBrowsing() || isManualScrolling },
-                                    rowIndex = index,
-                                    stagger = rowStagger,
-                                )
-                                // Preserve row measurements so revealing a line cannot shift the scroll target.
-                                .then(
-                                    if (visibleInFloatingWindow) Modifier
-                                    else Modifier.drawWithContent {}.clearAndSetSemantics { hideFromAccessibility() },
-                                ),
-                            horizontalAlignment = if (isVisualRightAligned) Alignment.End else Alignment.Start
-                        ) {
-                            val quietInterval by remember(lyricsFocusState, index, lyrics, currentLyrics) {
-                                derivedStateOf {
-                                    val focus = lyricsFocusState.value
-                                    focus.quietInterval.takeIf { index == focus.firstIndex && lyrics == currentLyrics }
-                                }
-                            }
-                            quietInterval?.let { interval ->
-                                KaraokeBreathingDots(
-                                    alignment = when (val previous = lyrics.lines.getOrNull(index - 1) ?: line) {
-                                        is KaraokeLine -> previous.alignment
-                                        is SyncedLine -> if (previous.content.isLyricRtl()) KaraokeAlignment.End
-                                            else KaraokeAlignment.Start
-                                        else -> KaraokeAlignment.Start
-                                    },
-                                    startTimeMs = interval.first,
-                                    endTimeMs = interval.last + 1,
-                                    currentTimeProvider = renderTimeProvider,
-                                    defaults = breathingDotsDefaults,
-                                    trailingSpacing = 12.dp,
-                                )
-                            }
 
+                        val targetBlurRadius = if (useBlurEffect && !browsing && !isManualScrolling) {
+                            blurDistance * blurDelta
+                        } else 0f
 
-                            val targetBlurRadius = if (useBlurEffect && !browsing && !isManualScrolling) {
-                                blurDistance * blurDelta
-                            } else 0f
-
-                            when (line) {
-                                is KaraokeLine -> {
-                                    if (line is KaraokeLine.MainKaraokeLine) {
-                                        PlayerLyricsLineItem(
-                                            isFocused = isCurrentFocusLine,
-                                            isRightAligned = isVisualRightAligned,
-                                            onLineClicked = { onLineClicked(line) },
-                                            onLinePressed = { onLinePressed(line) },
-                                            blurRadius = targetBlurRadius,
-                                            inactiveBrightness = inactiveRowBrightness,
-                                            blendMode = stableBlendMode,
-                                            isInteractive = isInteractive,
-                                        ) {
-                                            if (!isVerbatim) {
-                                                // Pronunciation wraps LRC in KaraokeLine without adding word timing.
-                                                LineSyncedPhoneticText(
-                                                    line = line,
-                                                    isRightAligned = isVisualRightAligned,
-                                                    textStyle = stableNormalTextStyle,
-                                                    translationTextStyle = translationTextStyle,
-                                                    phoneticTextStyle = stablePhoneticTextStyle,
-                                                    textColor = textColor,
-                                                    blendMode = stableBlendMode,
-                                                    showTranslation = showTranslation,
-                                                    showPhonetic = showPhonetic,
-                                                )
-                                            } else {
-                                                val window = remember(line, renderWindows, lyrics == currentLyrics) {
-                                                    if (renderWindows != null && lyrics == currentLyrics) {
-                                                        renderWindows.getOrNull(index)
-                                                    } else karaokeRenderTimeWindow(line)
-                                                }
-                                                val lineTimeProvider = remember(window, renderTimeProvider) {
-                                                    if (window == null) renderTimeProvider else {
-                                                        // Reuse static row pixels; every active animation
-                                                        // still receives the original playback clock.
-                                                        val renderTime = derivedStateOf { window.sample(renderTimeProvider()) }
-                                                        val provider: () -> Int = { renderTime.value }
-                                                        provider
-                                                    }
-                                                }
-                                                // Each row keeps the layout it entered with. Warmup supplies
-                                                // future rows instead of remeasuring already-visible text.
-                                                val precalculatedLayout = remember(layoutCache, lyrics == currentLyrics, index) {
-                                                    if (lyrics == currentLyrics) {
-                                                        Snapshot.withoutReadObservation { layoutCache.value[index] }
-                                                    } else null
-                                                }
-                                                CompositionLocalProvider(LocalTextStyle provides translationTextStyle) {
-                                                    PlayerKaraokeLineText(
-                                                        line = line,
-                                                        currentTimeProvider = lineTimeProvider,
-                                                        normalLineTextStyle = stableNormalTextStyle,
-                                                        accompanimentLineTextStyle = stableAccompanimentTextStyle,
-                                                        phoneticTextStyle = stablePhoneticTextStyle,
-                                                        activeColor = textColor,
-                                                        blendMode = stableBlendMode,
-                                                        showDebugRectangles = showDebugRectangles,
-                                                        showTranslation = showTranslation,
-                                                        showPhonetic = showPhonetic,
-                                                        glowEnabled = glowEnabled,
-                                                        liftEnabled = liftEnabled,
-                                                        longToneEnabled = longToneEnabled,
-                                                        precalculatedLayout = precalculatedLayout,
-                                                        translationTextStyle = translationTextStyle,
-                                                        textMeasurer = textMeasurer,
-                                                        hdrAccent = settledAccent?.takeIf {
-                                                            isCurrentFocusLine && lyrics == currentLyrics
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                is SyncedLine -> {
-                                    val isLineRtl = remember(line.content) { line.content.isLyricRtl() }
-                                    val displayLine = remember(line) {
-                                        line.copy(
-                                            content = line.content.withSfProLyricDigits(),
-                                            translation = line.translation?.withSfProLyricDigits(),
-                                        )
-                                    }
+                        when (line) {
+                            is KaraokeLine -> {
+                                if (line is KaraokeLine.MainKaraokeLine) {
                                     PlayerLyricsLineItem(
                                         isFocused = isCurrentFocusLine,
-                                        isRightAligned = isLineRtl,
+                                        isRightAligned = isVisualRightAligned,
                                         onLineClicked = { onLineClicked(line) },
                                         onLinePressed = { onLinePressed(line) },
                                         blurRadius = targetBlurRadius,
@@ -590,27 +524,109 @@ internal fun PlayerLyricsView(
                                         blendMode = stableBlendMode,
                                         isInteractive = isInteractive,
                                     ) {
-                                        // Translation Text inherits this style; primary and phonetic text use explicit styles.
-                                        CompositionLocalProvider(LocalTextStyle provides translationTextStyle) {
-                                            SyncedLineText(
-                                                line = displayLine,
-                                                isLineRtl = isLineRtl,
-                                                textStyle = stableNormalTextStyle.copy(lineHeight = 1.2.em),
-                                                textColor = textColor,
-                                                showTranslation = showTranslation,
+                                        if (!isVerbatim) {
+                                            // Pronunciation wraps LRC in KaraokeLine without adding word timing.
+                                            LineSyncedPhoneticText(
+                                                line = line,
+                                                isRightAligned = isVisualRightAligned,
+                                                textStyle = stableNormalTextStyle,
                                                 translationTextStyle = translationTextStyle,
+                                                phoneticTextStyle = stablePhoneticTextStyle,
+                                                textColor = textColor,
+                                                blendMode = stableBlendMode,
+                                                showTranslation = showTranslation,
+                                                showPhonetic = showPhonetic,
                                             )
+                                        } else {
+                                            val window = remember(line, renderWindows, isCurrentLyrics) {
+                                                if (renderWindows != null && isCurrentLyrics) {
+                                                    renderWindows.getOrNull(index)
+                                                } else karaokeRenderTimeWindow(line)
+                                            }
+                                            val lineTimeProvider = remember(window, renderTimeProvider) {
+                                                if (window == null) renderTimeProvider else {
+                                                    // Reuse static row pixels; every active animation
+                                                    // still receives the original playback clock.
+                                                    val renderTime = derivedStateOf { window.sample(renderTimeProvider()) }
+                                                    val provider: () -> Int = { renderTime.value }
+                                                    provider
+                                                }
+                                            }
+                                            // Each row keeps the layout it entered with. Warmup supplies
+                                            // future rows instead of remeasuring already-visible text.
+                                            val precalculatedLayout = remember(layoutCache, isCurrentLyrics, index) {
+                                                if (isCurrentLyrics) {
+                                                    Snapshot.withoutReadObservation { layoutCache.value[index] }
+                                                } else null
+                                            }
+                                            CompositionLocalProvider(LocalTextStyle provides translationTextStyle) {
+                                                PlayerKaraokeLineText(
+                                                    line = line,
+                                                    currentTimeProvider = lineTimeProvider,
+                                                    normalLineTextStyle = stableNormalTextStyle,
+                                                    accompanimentLineTextStyle = stableAccompanimentTextStyle,
+                                                    phoneticTextStyle = stablePhoneticTextStyle,
+                                                    activeColor = textColor,
+                                                    blendMode = stableBlendMode,
+                                                    showDebugRectangles = showDebugRectangles,
+                                                    showTranslation = showTranslation,
+                                                    showPhonetic = showPhonetic,
+                                                    glowEnabled = glowEnabled,
+                                                    liftEnabled = liftEnabled,
+                                                    longToneEnabled = longToneEnabled,
+                                                    precalculatedLayout = precalculatedLayout,
+                                                    translationTextStyle = translationTextStyle,
+                                                    textMeasurer = textMeasurer,
+                                                    hdrAccent = settledAccent?.takeIf {
+                                                        isCurrentFocusLine && isCurrentLyrics
+                                                    },
+                                                    isSelected = isCurrentFocusLine,
+                                                    accompanimentSpacing = accompanimentSpacing,
+                                                )
+                                            }
                                         }
+                                    }
+                                }
+                            }
+
+                            is SyncedLine -> {
+                                val isLineRtl = remember(line.content) { line.content.isLyricRtl() }
+                                val displayLine = remember(line) {
+                                    line.copy(
+                                        content = line.content.withSfProLyricDigits(),
+                                        translation = line.translation?.withSfProLyricDigits(),
+                                    )
+                                }
+                                PlayerLyricsLineItem(
+                                    isFocused = isCurrentFocusLine,
+                                    isRightAligned = isLineRtl,
+                                    onLineClicked = { onLineClicked(line) },
+                                    onLinePressed = { onLinePressed(line) },
+                                    blurRadius = targetBlurRadius,
+                                    inactiveBrightness = inactiveRowBrightness,
+                                    blendMode = stableBlendMode,
+                                    isInteractive = isInteractive,
+                                ) {
+                                    // Translation Text inherits this style; primary and phonetic text use explicit styles.
+                                    CompositionLocalProvider(LocalTextStyle provides translationTextStyle) {
+                                        SyncedLineText(
+                                            line = displayLine,
+                                            isLineRtl = isLineRtl,
+                                            textStyle = stableNormalTextStyle.copy(lineHeight = 1.2.em),
+                                            textColor = textColor,
+                                            showTranslation = showTranslation,
+                                            translationTextStyle = translationTextStyle,
+                                        )
                                     }
                                 }
                             }
                         }
                     }
-                    item("BottomSpacing") {
-                        Spacer(
-                            modifier = Modifier.fillMaxWidth().height(2000.dp)
-                        )
-                    }
+                }
+                item("BottomSpacing") {
+                    Spacer(
+                        modifier = Modifier.fillMaxWidth().height(2000.dp)
+                    )
                 }
             }
         }

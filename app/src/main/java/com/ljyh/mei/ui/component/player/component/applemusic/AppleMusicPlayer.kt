@@ -159,6 +159,7 @@ fun AppleMusicPlayer(
     val showDetail = page != AppleMusicPlayerPage.Artwork
     var lastDetailPage by rememberSaveable { mutableStateOf(AppleMusicPlayerPage.Lyrics) }
     var playerBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var playerCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var albumTextCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var headerTextCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var albumRowCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -254,6 +255,7 @@ fun AppleMusicPlayer(
         modifier = modifier
             .fillMaxSize()
             .onGloballyPositioned { coordinates ->
+                playerCoordinates = coordinates
                 val bounds = coordinates.boundsInRoot()
                 if (playerBoundsInRoot != bounds) playerBoundsInRoot = bounds
             },
@@ -628,6 +630,8 @@ fun AppleMusicPlayer(
                                     onLongClick = {},
                                     controlsVisible = stateContainer.controlsVisible,
                                     onToggleControls = { stateContainer.controlsVisible = it },
+                                    controlsTapContainer = { playerCoordinates },
+                                    controlsHeightPx = measuredControlsHeight,
                                     controlsAutoHideBlocked = stateContainer.qualityMenuVisible,
                                 )
                             },

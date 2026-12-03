@@ -36,6 +36,9 @@ class DuetRoleAlignmentTest {
             [00:04.00]【Arrangement】Credit
             [00:05.00]词/曲: Credit
             [00:06.00]【Lyrics & Music】Credit
+            [00:07.00]Arrange: Credit
+            [00:08.00]Album: Credit
+            [00:09.00]Original: Credit
         """.trimIndent()
 
         assertFalse(detector.isDuetLikely(lrc))

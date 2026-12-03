@@ -82,6 +82,178 @@ class LyricUpdateSelectionTest {
     }
 
     @Test
+    fun ttmlRestoresTimedRubyBasesInAccompaniment() {
+        val lyrics = TTMLParser().parse(
+            """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
+                xmlns:tts="http://www.w3.org/ns/ttml#styling" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+                <head><metadata>
+                    <translation><text for="L88">Earlier main <span ttm:role="x-bg">(Earlier background)</span></text></translation>
+                    <translation>
+                        <text for="L82">Main at 2:16 <span ttm:role="x-bg">(Background at 2:16)</span></text>
+                        <text for="L88">Main at 2:57 <span ttm:role="x-bg">(Background at 2:57)</span></text>
+                    </translation>
+                    <transliterations><transliteration>
+                        <text for="L82"><span>kam bi</span><span ttm:role="x-bg"><span>kyo u</span></span></text>
+                        <text for="L88"><span>bu ta i</span><span ttm:role="x-bg"><span>(o do</span><span>ru)</span></span></text>
+                    </transliteration></transliterations>
+                </metadata></head>
+                <body><div>
+                    <p itunes:key="L82" begin="2:15.710" end="2:22.050">
+                        <span begin="2:15.710" end="2:22.050">甘美</span>
+                        <span ttm:role="x-bg">
+                            <span tts:ruby="container">(<span tts:ruby="base">狂</span>
+                                <span tts:ruby="textContainer">
+                                    <span tts:ruby="text" begin="2:16.010" end="2:16.240">きょ</span>
+                                    <span tts:ruby="text" begin="2:16.360" end="2:16.610">う</span>
+                                </span>
+                            </span>
+                            <span tts:ruby="container"><span tts:ruby="base" begin="2:16.750" end="2:17.070">気</span><span tts:ruby="text">き</span></span> <span begin="2:17.200" end="2:21.940">なの)</span>
+                        </span>
+                    </p>
+                    <p itunes:key="L88" begin="2:54.310" end="3:00.700">
+                        <span tts:ruby="container" begin="2:54.310" end="3:00.700">
+                            <span tts:ruby="base">舞台</span><span tts:ruby="text">ぶたい</span>
+                        </span>
+                        <span ttm:role="x-bg">
+                            <span tts:ruby="container">(<span tts:ruby="base">踊</span>
+                                <span tts:ruby="textContainer">
+                                    <span tts:ruby="text" begin="2:59.940" end="3:00.140">お</span>
+                                    <span tts:ruby="text" begin="3:00.140" end="3:00.340">ど</span>
+                                </span>
+                            </span>
+                            <span begin="3:00.340" end="3:00.700">る)</span>
+                        </span>
+                    </p>
+                </div></body>
+            </tt>
+            """.trimIndent().lines()
+        )
+
+        val (earlier, later) = lyrics.lines.map { it as KaraokeLine.MainKaraokeLine }
+        val earlierBackground = earlier.accompanimentLines!!.single()
+        assertEquals("Main at 2:16", earlier.translation)
+        assertEquals("kam bi", earlier.syllables.single().phonetic)
+        assertEquals("(Background at 2:16)", earlierBackground.translation)
+        assertEquals(136_010, earlierBackground.start)
+        assertEquals(141_940, earlierBackground.end)
+        assertEquals(
+            listOf(
+                KaraokeSyllable("(狂", 136_010, 136_610, "きょう"),
+                KaraokeSyllable("気 ", 136_750, 137_070, "き"),
+                KaraokeSyllable("なの)", 137_200, 141_940),
+            ),
+            earlierBackground.syllables,
+        )
+
+        val laterBackground = later.accompanimentLines!!.single()
+        assertEquals("Main at 2:57", later.translation)
+        assertEquals(KaraokeSyllable("舞台", 174_310, 180_700, "bu ta i"), later.syllables.single())
+        assertEquals("(Background at 2:57)", laterBackground.translation)
+        assertEquals(179_940, laterBackground.start)
+        assertEquals(180_700, laterBackground.end)
+        assertEquals(
+            listOf(
+                KaraokeSyllable("(踊", 179_940, 180_340, "(o do"),
+                KaraokeSyllable("る)", 180_340, 180_700, "ru)"),
+            ),
+            laterBackground.syllables,
+        )
+    }
+
+    @Test
+    fun ttmlKeepsTranslationsWithTheirVocals() {
+        val lyrics = TTMLParser().parse(
+            """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+                <head><metadata><translation>
+                    <text for="plain">Main only</text>
+                    <text for="legacy">Main lyric（Legacy background）</text>
+                    <text for="independent">Independent background</text>
+                    <text for="nested">Main lyric（aside）<span ttm:role="x-bg"/><span ttm:role="x-bg">Second background</span></text>
+                </translation></metadata></head>
+                <body><div>
+                    <p key="plain" begin="1.0" end="2.0">
+                        <span begin="1.0" end="2.0">Main</span>
+                        <span key="plain" ttm:role="x-bg"><span begin="1.5" end="2.0">Background</span></span>
+                    </p>
+                    <p key="legacy" begin="2.0" end="3.0">
+                        <span begin="2.0" end="3.0">Main</span>
+                        <span ttm:role="x-bg"><span begin="2.5" end="3.0">First</span></span>
+                        <span key="independent" ttm:role="x-bg"><span begin="2.5" end="3.0">Second</span></span>
+                        <span key="independent" ttm:role="x-bg"><span begin="2.5" end="3.0">Third</span><span ttm:role="x-translation">Inline background</span></span>
+                    </p>
+                    <p key="nested" begin="3.0" end="4.0">
+                        <span begin="3.0" end="4.0">Main</span>
+                        <span ttm:role="x-bg"><span begin="3.5" end="4.0">First</span></span>
+                        <span ttm:role="x-bg"><span begin="3.5" end="4.0">Second</span></span>
+                    </p>
+                </div></body>
+            </tt>
+            """.trimIndent()
+        )
+
+        val (plain, legacy, nested) = lyrics.lines.map { it as KaraokeLine.MainKaraokeLine }
+        assertEquals("Main only", plain.translation)
+        assertNull(plain.accompanimentLines!!.single().translation)
+        assertEquals("Main lyric", legacy.translation)
+        assertEquals(
+            listOf("Legacy background", "Independent background", "Inline background"),
+            legacy.accompanimentLines!!.map { it.translation },
+        )
+        assertEquals("Main lyric（aside）", nested.translation)
+        assertEquals(listOf(null, "Second background"), nested.accompanimentLines!!.map { it.translation })
+    }
+
+    @Test
+    fun ttmlMatchesTimedTransliterationAcrossUnannotatedSyllables() {
+        val lyrics = TTMLParser().parse(
+            """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
+                xmlns:tts="http://www.w3.org/ns/ttml#styling">
+                <head><metadata><transliterations><transliteration>
+                    <text for="verse">
+                        <span begin="2.0" end="3.0">ko i</span>
+                        <span ttm:role="x-bg"><span begin="3.0" end="4.0">ka ze</span></span>
+                    </text>
+                </transliteration></transliterations></metadata></head>
+                <body><div><p key="verse" begin="1.0" end="5.0">
+                    <span begin="1.0" end="2.0">「</span>
+                    <span begin="2.0" end="3.0">恋</span>
+                    <span tts:ruby="container" begin="3.0" end="4.0"><span tts:ruby="base">夢</span><span tts:ruby="text">ゆめ</span></span>
+                    <span begin="4.0" end="5.0">」</span>
+                    <span ttm:role="x-bg">
+                        <span tts:ruby="container">(<span tts:ruby="base">風</span><span tts:ruby="text" begin="3.0" end="4.0">かぜ</span></span>
+                        <span begin="4.0" end="5.0">…)</span>
+                    </span>
+                </p></div></body>
+            </tt>
+            """.trimIndent().lines()
+        )
+
+        val main = lyrics.lines.single() as KaraokeLine.MainKaraokeLine
+        assertEquals(listOf(null, "ko i", "ゆめ", null), main.syllables.map { it.phonetic })
+        assertEquals(listOf("ka ze", null), main.accompanimentLines!!.single().syllables.map { it.phonetic })
+    }
+
+    @Test
+    fun ttmlKeepsLineTimedLeadWithAWordTimedBackingVoice() {
+        val lyrics = TTMLParser().parse(
+            """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+                <body><div><p begin="1.0" end="5.0">Lead vocal<span ttm:role="x-bg">
+                    <span begin="3.0" end="4.0">Backing vocal</span>
+                </span></p></div></body>
+            </tt>
+            """.trimIndent().lines()
+        )
+
+        val main = lyrics.lines.single() as KaraokeLine.MainKaraokeLine
+        assertEquals(KaraokeSyllable("Lead vocal", 1_000, 5_000), main.syllables.single())
+        assertEquals(KaraokeSyllable("Backing vocal", 3_000, 4_000), main.accompanimentLines!!.single().syllables.single())
+    }
+
+    @Test
     fun cachedWordLyricsNeverRegressToNetEaseLineLyrics() {
         val cached = qqLyrics(translation = "Translation")
         val neteaseLines = LyricData(

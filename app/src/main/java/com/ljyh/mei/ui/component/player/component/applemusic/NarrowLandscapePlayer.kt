@@ -111,7 +111,7 @@ internal fun NarrowLandscapePlayer(
     var toolbarHeightPx by remember { mutableIntStateOf(0) }
     var titleTextCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var titleRowCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var rightBounds by remember { mutableStateOf<Rect?>(null) }
+    var rightCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
 
     val title: @Composable (Modifier) -> Unit = { titleModifier ->
@@ -126,7 +126,7 @@ internal fun NarrowLandscapePlayer(
                 onTitleClick = {
                     overlay.showAlbumArtist(track.album, track.artists, track.coverUrl,
                         anchorBounds = playerMetadataAnchorBounds(titleTextCoordinates, titleRowCoordinates),
-                        viewportBounds = rightBounds)
+                        viewportBounds = rightCoordinates?.takeIf { it.isAttached }?.boundsInWindow())
                 },
                 onTextPositioned = { titleTextCoordinates = it },
                 onRowPositioned = { titleRowCoordinates = it },
@@ -164,14 +164,15 @@ internal fun NarrowLandscapePlayer(
             .background(Color.White.copy(alpha = 0.3f), Capsule()))
 
         BoxWithConstraints(Modifier.fillMaxSize().padding(start = start + coverSize + 32.dp, end = end)
-            .onGloballyPositioned { rightBounds = it.boundsInWindow() }) {
+            .onGloballyPositioned { rightCoordinates = it }) {
             val heightPx = constraints.maxHeight.toFloat()
             val topPx = with(density) { top.toPx() }
             val bottomPx = with(density) { bottom.toPx() }
             val titleTop = { topPx + with(density) { 32.dp.toPx() - 24.dp.toPx() * detailProgress() } }
             val titleBottom = { titleTop() + with(density) { titleHeight.toPx() } }
             val toolbarHeight = with(density) { toolbarHeightPx.toDp().coerceAtLeast(40.dp) }
-            val obstruction = { (bottomPx + with(density) { toolbarHeight.toPx() }) * toolbarVisibility.value }
+            val bottomControlsHeightPx = bottomPx + with(density) { toolbarHeight.toPx() }
+            val obstruction = { bottomControlsHeightPx * toolbarVisibility.value }
             val contentTop = { titleBottom() + with(density) { 16.dp.toPx() } }
             val bodyHeight = (maxHeight - top - 32.dp - titleHeight - 16.dp - bottom - toolbarHeight).coerceAtLeast(1.dp)
             val lyricOffset = (coverSize / 2 - 8.dp - titleHeight - 16.dp).coerceAtLeast(0.dp)
@@ -217,7 +218,7 @@ internal fun NarrowLandscapePlayer(
 
             val detailTop = titleTop
             val detailTranslation = {
-                (heightPx - bottomPx - with(density) { toolbarHeight.toPx() } - contentTop())
+                (heightPx - bottomControlsHeightPx - contentTop())
                     .coerceAtLeast(0f) * (1f - detailProgress())
             }
             fun controlsFade(viewportHeight: Float, origin: Float): ClosedFloatingPointRange<Float> =
@@ -225,7 +226,7 @@ internal fun NarrowLandscapePlayer(
                     viewportHeight = viewportHeight,
                     shift = 0.6f * (1f - toolbarVisibility.value),
                     translationY = detailTranslation(),
-                    controlsTop = heightPx - bottomPx - with(density) { toolbarHeight.toPx() } - origin,
+                    controlsTop = heightPx - bottomControlsHeightPx - origin,
                 )
             val detailFade: (Float) -> ClosedFloatingPointRange<Float> = { controlsFade(it, detailTop()) }
             val lyricFade: (Float) -> ClosedFloatingPointRange<Float> = { controlsFade(it, contentTop()) }
@@ -256,6 +257,8 @@ internal fun NarrowLandscapePlayer(
                             lyricData = lyrics, playerConnection = state.playerConnection, active = selected,
                             controlsVisible = state.controlsVisible,
                             onToggleControls = { state.controlsVisible = it },
+                            controlsTapContainer = { rightCoordinates },
+                            controlsHeightPx = bottomControlsHeightPx,
                             controlsAutoHideBlocked = state.qualityMenuVisible,
                             onClick = {}, onLongClick = {}, showSourceBadge = false,
                             synchronizeEntryWithParent = true,
@@ -311,7 +314,7 @@ internal fun NarrowLandscapePlayer(
 
             Box(Modifier.fillMaxWidth()
                 .offset {
-                    IntOffset(0, (heightPx - (bottomPx + with(density) { toolbarHeight.toPx() }) * toolbarVisibility.value).roundToInt())
+                    IntOffset(0, (heightPx - obstruction()).roundToInt())
                 }
                 .onSizeChanged { toolbarHeightPx = it.height }
                 .narrowPlayerLayer(opacity = { toolbarVisibility.value }, enabled = active && controlsShown)) {

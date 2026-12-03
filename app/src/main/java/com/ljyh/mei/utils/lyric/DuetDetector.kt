@@ -1,5 +1,6 @@
 package com.ljyh.mei.utils.lyric
 
+import com.ljyh.mei.data.model.wordTimedTranslation
 import com.ljyh.mei.ui.model.LyricData
 import com.ljyh.mei.ui.model.LyricSource
 import com.ljyh.mei.ui.model.LyricSourceData
@@ -39,7 +40,10 @@ class DuetDetector @Inject constructor() {
         } else null
 
         return when (winner) {
-            "netease" -> buildOutput(netVerbatim, netLine, netTranslation, duet, LyricSource.NetEaseCloudMusic)
+            "netease" -> buildOutput(
+                netVerbatim, netLine, netTranslation, duet, LyricSource.NetEaseCloudMusic,
+                wordTimedTranslation = netease.lyric.wordTimedTranslation,
+            )
             "qq" -> buildOutput(
                 qqVerbatim, qqLine, qqTranslation, duet, LyricSource.QQMusic,
                 duetLrc = netLine
@@ -54,7 +58,10 @@ class DuetDetector @Inject constructor() {
         val translation = source.lyric.tlyric?.lyric?.takeIf { it.isNotBlank() }
 
         val duet = if (isDuetLikely(line)) detectDuetLocally(line) else null
-        return buildOutput(verbatim, line, translation, duet, LyricSource.NetEaseCloudMusic)
+        return buildOutput(
+            verbatim, line, translation, duet, LyricSource.NetEaseCloudMusic,
+            wordTimedTranslation = source.lyric.wordTimedTranslation,
+        )
     }
 
     fun isDuetLikely(lrc: String): Boolean {
@@ -84,12 +91,13 @@ class DuetDetector @Inject constructor() {
         translation: String?,
         duet: List<DuetSegment>?,
         source: LyricSource,
-        duetLrc: String? = line
+        duetLrc: String? = line,
+        wordTimedTranslation: String? = translation,
     ): LyricData? {
         if (verbatim != null) {
             val parsed = when (source) {
                 LyricSource.QQMusic -> QRCParser.parse(verbatim, translation)
-                else -> YRCParser.parse(verbatim, translation)
+                else -> YRCParser.parse(verbatim, wordTimedTranslation)
             }
             val lyrics = if (duet != null) applyDuetAlignment(parsed, duet, duetLrc) else parsed
             if (lyrics.lines.isNotEmpty()) {
@@ -298,7 +306,8 @@ class DuetDetector @Inject constructor() {
             "制作", "制作人", "监制", "录音", "录制", "混音", "母带", "和声", "和声编写",
             "吉他", "贝斯", "钢琴", "鼓", "弦乐", "绘图", "题字", "出品", "发行", "版权",
             "lyric", "lyrics", "lyricist", "words", "writtenby", "songwriter",
-            "music", "composer", "composition", "arranger", "arrangement", "arrangedby",
+            "music", "composer", "composition", "arrange", "arranger", "arrangement", "arrangedby",
+            "album", "original",
             "vocal", "vocals", "singer", "sungby", "producer", "producedby",
             "recording", "recordedby", "mix", "mixing", "mixedby", "mastering", "masteredby"
         )

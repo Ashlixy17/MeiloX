@@ -358,7 +358,17 @@ class LyricCacheTest {
     @Test
     fun wordAndLineVersionsKeepIndependentTimelinesAndCacheFormats() {
         val netease = LyricSourceData.NetEase(Gson().fromJson(
-            """{"code":200,"yrc":{"lyric":"[1000,1000](1000,1000,0)Word version"},"lrc":{"lyric":"[00:02.00]Line version"},"romalrc":{"lyric":"[00:02.00]line pronunciation"}}""",
+            """
+                {
+                  "code": 200,
+                  "yrc": {"lyric": "[1000,1000](1000,1000,0)Word version"},
+                  "ytlrc": {"lyric": "[00:01.00]Word translation"},
+                  "yromalrc": {"lyric": "[00:01.00]word pronunciation"},
+                  "lrc": {"lyric": "[00:02.00]Line version"},
+                  "tlyric": {"lyric": "[00:02.00]Line translation"},
+                  "romalrc": {"lyric": "[00:02.00]line pronunciation"}
+                }
+            """.trimIndent(),
             Lyric::class.java,
         ))
         val qq = LyricSourceData.QQMusic(
@@ -371,10 +381,26 @@ class LyricCacheTest {
             variants.map(::lyricVariantOf),
         )
         assertEquals(listOf(1_000, 2_000, 15_800, 15_800), variants.map { it.lyricLine.lines.single().start })
-        assertEquals("line pronunciation", (variants[1].lyricLine.lines.single() as KaraokeLine).phonetic)
+        val wordLine = variants[0].lyricLine.lines.single() as KaraokeLine
+        val timedLine = variants[1].lyricLine.lines.single() as KaraokeLine
+        assertEquals("Word translation", wordLine.translation)
+        assertEquals("word pronunciation", wordLine.phonetic)
+        assertEquals("Line translation", timedLine.translation)
+        assertEquals("line pronunciation", timedLine.phonetic)
+        assertEquals(variants[0], mergeLyrics(sources))
         assertEquals("QRC", buildCacheInfo(sources, variants[2]).third)
         assertEquals("LRC", buildCacheInfo(sources, variants[3]).third)
         assertEquals(lrc, buildCacheInfo(sources, variants[3]).first)
+
+        val legacy = netease.copy(lyric = netease.lyric.copy(ytlrc = null, yromalrc = null))
+        val blank = netease.copy(lyric = netease.lyric.copy(ytlrc = Lyric.Tlyric(" ", 1), yromalrc = Lyric.Romalrc("", 1)))
+        for (source in listOf(legacy, blank)) {
+            val fallback = mergeLyrics(listOf(source))
+            assertEquals(buildLyricVariants(listOf(source)).first(), fallback)
+            val fallbackLine = fallback.lyricLine.lines.single() as KaraokeLine
+            assertEquals("Line translation", fallbackLine.translation)
+            assertEquals("line pronunciation", fallbackLine.phonetic)
+        }
     }
 
     @Test

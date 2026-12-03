@@ -6,16 +6,16 @@
  */
 package com.ljyh.mei.ui.component.player.component
 
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Rect as AndroidRect
+import android.graphics.Typeface
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onLayoutRectChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -52,10 +53,17 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontSynthesis
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ljyh.mei.utils.lyric.KaraokeSyllableLiftSettleMs
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeAlignment
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeLine
@@ -67,18 +75,32 @@ import com.mocharealm.accompanist.lyrics.ui.preparation.prepareLyricsLine
 import com.mocharealm.accompanist.lyrics.ui.profile.DefaultLyricsProfiles
 import com.mocharealm.accompanist.lyrics.ui.profile.LyricsProfile
 import com.mocharealm.accompanist.lyrics.ui.profile.ProfileTextUnit
+import java.util.IdentityHashMap
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val SyllableLiftPx = 4f
+private const val SustainedGlyphScale = 0.1f
 private const val SyllableLiftAngularFrequency = 1.3228756555322954
 private const val InactiveLyricAlpha = 0.2f
 private const val GlowBlurStepsPerPx = 2
 private const val MaxGlowBlurPx = 10
-private const val AccompanimentVisibilityPaddingMs = 600L
+private const val AccompanimentEnterStiffness = 30f
+private const val AccompanimentEnterDampingRatio = 0.8215838f
+private const val AccompanimentExitStiffness = 986.96045f
+private const val AccompanimentRestScale = 0.9f
+private val AccompanimentSlotSpring = spring<Float>(
+    dampingRatio = 0.9f,
+    stiffness = 100f,
+    visibilityThreshold = 0.001f,
+)
+private val KaraokeCaptionSpacing = 2.dp
+private val InlinePhoneticGap = 4.dp
+private val AnnotatedWrapGap = 12.dp
 
 private val defaultGlowColor = Color.White.copy(alpha = 0.4f)
 private val defaultGlowShadows by lazy {
@@ -174,7 +196,13 @@ private fun KaraokeLine.playerDisplaySyllables(): List<KaraokeSyllable> {
     return display ?: words
 }
 
-private class PlayerKaraokeRow(val prepared: PreparedRow) {
+private class PlayerKaraokeRow(
+    val prepared: PreparedRow,
+    liftEnabled: Boolean,
+    longToneEnabled: Boolean,
+    measureWrappedInk: Boolean,
+    inkBounds: (TextLayoutResult) -> AndroidRect,
+) {
     private class Phonetic(val layout: TextLayoutResult, val x: Float)
 
     private val layerPaint = Paint()
@@ -190,8 +218,45 @@ private class PlayerKaraokeRow(val prepared: PreparedRow) {
             unit.phonetic?.let { add(Phonetic(it, unit.position.x + unit.phoneticPosition.x)) }
         }
     }
-    private val phoneticBaseline =
-        prepared.top + (phonetics.maxOfOrNull { it.layout.firstBaseline } ?: 0f)
+    val hasPhonetics get() = phonetics.isNotEmpty()
+    var offsetY = 0f
+    var inkTop = prepared.top
+        private set
+    var inkBottom = prepared.top + prepared.height
+        private set
+
+    private val phoneticBaseline = if (hasPhonetics || measureWrappedInk) {
+        var lyricTop = Float.POSITIVE_INFINITY
+        var lyricBottom = Float.NEGATIVE_INFINITY
+        for (run in prepared.runs) for (group in run.groups) {
+            val lift = prepared.animated && liftEnabled && group.effects.lift
+            val sustainedMotion = prepared.animated && longToneEnabled && group.effects.scale
+            val scale = if (sustainedMotion) SustainedGlyphScale * group.intensity else 0f
+            val liftRoom = if (!lift) 0f else if (sustainedMotion) 2 * SyllableLiftPx else SyllableLiftPx
+            for (unit in group.units) {
+                val text = unit.text
+                val glyphBounds = inkBounds(text.layout)
+                if (glyphBounds.isEmpty) continue
+                val top = text.baseline + glyphBounds.top
+                // The glyph scales around its bottom edge and may lift a second time during a held note.
+                val origin = unit.position.y + prepared.phoneticHeight
+                lyricTop = minOf(lyricTop, origin + top - liftRoom - scale * (text.height - top).coerceAtLeast(0f))
+                val bottom = text.baseline + glyphBounds.bottom
+                lyricBottom = maxOf(lyricBottom, origin + bottom + scale * (bottom - text.height).coerceAtLeast(0f))
+            }
+        }
+        inkTop = if (lyricTop.isFinite()) lyricTop else prepared.top + prepared.phoneticHeight
+        if (lyricBottom.isFinite()) inkBottom = lyricBottom
+        if (hasPhonetics) {
+            val captionAscent = phonetics.maxOf { -inkBounds(it.layout).top }
+            val captionDescent = phonetics.maxOf { inkBounds(it.layout).bottom }
+            val gap = with(phonetics.first().layout.layoutInput.density) { InlinePhoneticGap.toPx() }
+            val baseline = maxOf(prepared.top + captionAscent, inkTop - captionDescent - gap)
+            inkTop = minOf(inkTop, baseline - captionAscent)
+            inkBottom = maxOf(inkBottom, baseline + captionDescent)
+            baseline
+        } else prepared.top
+    } else prepared.top
 
     fun isGlowActive(time: Int): Boolean = glowGroups.any { time > it.start && time < it.end }
 
@@ -219,9 +284,9 @@ private class PlayerKaraokeRow(val prepared: PreparedRow) {
         liftEnabled: Boolean,
         longToneEnabled: Boolean,
         hdrMaskOnly: Boolean,
-    ) {
+    ) = translate(top = offsetY) {
         val row = prepared
-        if (row.runs.isEmpty()) return
+        if (row.runs.isEmpty()) return@translate
         val beforeSweep = time <= (row.sweepStarts.firstOrNull() ?: Int.MIN_VALUE)
         val applyMask = !beforeSweep && time < row.sweepEnd && row.sweepStarts.isNotEmpty()
         val saveLayer = applyMask && !hdrMaskOnly
@@ -244,7 +309,7 @@ private class PlayerKaraokeRow(val prepared: PreparedRow) {
             for (run in row.runs) for (group in run.groups) {
                 val lift = liftEnabled && group.effects.lift && row.animated
                 val sustained = longToneEnabled && row.animated && time > group.start && time < group.end
-                val scaleAmplitude = if (sustained && group.effects.scale) 0.1f * group.intensity else 0f
+                val scaleAmplitude = if (sustained && group.effects.scale) SustainedGlyphScale * group.intensity else 0f
                 val staggeredLift = lift && sustained && group.effects.scale
                 val glow = sustained && group.effects.glow && (glowEnabled || hdrMaskOnly)
                 if (hdrMaskOnly && !glow) continue
@@ -326,6 +391,82 @@ private class PlayerKaraokeRow(val prepared: PreparedRow) {
     }
 }
 
+private fun layoutPlayerKaraokeRows(
+    rows: List<PreparedRow>,
+    density: Density,
+    liftEnabled: Boolean,
+    longToneEnabled: Boolean,
+): List<PlayerKaraokeRow> {
+    val compactWrap = rows.size > 1 && rows.any { it.phoneticHeight > 0f }
+    // Shaped text can be shared by slices on different visual rows.
+    var paint: AndroidPaint? = null
+    var bounds: IdentityHashMap<TextLayoutResult, AndroidRect>? = null
+    fun inkBounds(text: TextLayoutResult): AndroidRect {
+        val cache = bounds ?: IdentityHashMap<TextLayoutResult, AndroidRect>().also { bounds = it }
+        return cache.getOrPut(text) {
+            val brush = paint ?: AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).also { paint = it }
+            text.inkBounds(brush)
+        }
+    }
+    val layout = rows.map { PlayerKaraokeRow(it, liftEnabled, longToneEnabled, compactWrap, ::inkBounds) }
+    if (compactWrap) {
+        val gap = with(density) { AnnotatedWrapGap.toPx() }
+        var offset = 0f
+        for (index in 1 until layout.size) {
+            val previous = layout[index - 1]
+            val row = layout[index]
+            if (previous.hasPhonetics || row.hasPhonetics) {
+                // Collapse unused space between the visible rows, including the upstream wrap padding.
+                offset -= (row.inkTop - previous.inkBottom - gap).coerceAtLeast(0f)
+            }
+            row.offsetY = offset
+        }
+    }
+    return layout
+}
+
+internal fun playerKaraokePrimaryAnchor(
+    rows: List<PreparedRow>,
+    density: Density,
+    fraction: Float,
+    liftEnabled: Boolean,
+    longToneEnabled: Boolean,
+): Float {
+    val layout = if (rows.size > 1 && rows.any { it.phoneticHeight > 0f }) {
+        layoutPlayerKaraokeRows(rows, density, liftEnabled, longToneEnabled)
+    } else null
+    var top = Float.POSITIVE_INFINITY
+    var bottom = Float.NEGATIVE_INFINITY
+    for ((index, row) in rows.withIndex()) {
+        val offset = layout?.get(index)?.offsetY ?: 0f
+        for (run in row.runs) for (group in run.groups) for (unit in group.units) {
+            val textTop = unit.position.y + row.phoneticHeight + offset
+            top = minOf(top, textTop)
+            bottom = maxOf(bottom, textTop + unit.text.height)
+        }
+    }
+    return if (top.isFinite()) top + (bottom - top) * fraction else 0f
+}
+
+private fun TextLayoutResult.inkBounds(paint: AndroidPaint): AndroidRect {
+    val input = layoutInput
+    val style = input.style
+    paint.typeface = input.fontFamilyResolver.resolve(
+        style.fontFamily,
+        style.fontWeight ?: FontWeight.Normal,
+        style.fontStyle ?: FontStyle.Normal,
+        style.fontSynthesis ?: FontSynthesis.All,
+    ).value as? Typeface ?: Typeface.DEFAULT
+    paint.textSize = with(input.density) {
+        (style.fontSize.takeIf { it.isSp } ?: 14.sp).toPx()
+    }
+    val text = input.text.text
+    return AndroidRect().also { bounds ->
+        paint.getTextBounds(text, 0, text.length, bounds)
+        bounds.bottom += ceil(lastBaseline - firstBaseline).toInt()
+    }
+}
+
 private fun liftOffsetAt(time: Int, start: Int): Float =
     karaokeLiftOffset((time.toLong() - start).toFloat() / KaraokeSyllableLiftSettleMs)
 
@@ -369,8 +510,8 @@ internal fun DrawScope.drawLyricsLine(
     liftEnabled: Boolean = true,
     longToneEnabled: Boolean = true,
     hdrMaskOnly: Boolean = false,
-) = rows.forEach { row ->
-    with(PlayerKaraokeRow(row)) {
+) = layoutPlayerKaraokeRows(rows, this, liftEnabled, longToneEnabled).forEach { row ->
+    with(row) {
         draw(currentTimeMs, color, showDebugRectangles, showPhonetic, glowEnabled, liftEnabled, longToneEnabled, hdrMaskOnly)
     }
 }
@@ -395,6 +536,8 @@ internal fun PlayerKaraokeLineText(
     longToneEnabled: Boolean = true,
     hdrAccent: PlayerLyricHdrAccent? = null,
     translationTextStyle: TextStyle = LocalTextStyle.current,
+    isSelected: Boolean = true,
+    accompanimentSpacing: Dp = 15.dp,
 ) {
     BoxWithConstraints(
         modifier.fillMaxWidth().padding(
@@ -416,7 +559,7 @@ internal fun PlayerKaraokeLineText(
         }
         PlayerPreparedKaraokeLine(
             prepared, currentTimeProvider, activeColor, blendMode, showDebugRectangles, showTranslation,
-            showPhonetic, glowEnabled, liftEnabled, longToneEnabled, hdrAccent,
+            showPhonetic, glowEnabled, liftEnabled, longToneEnabled, hdrAccent, isSelected, accompanimentSpacing,
         )
     }
 }
@@ -434,52 +577,92 @@ private fun PlayerPreparedKaraokeLine(
     liftEnabled: Boolean,
     longToneEnabled: Boolean,
     hdrAccent: PlayerLyricHdrAccent?,
+    isSelected: Boolean,
+    accompanimentSpacing: Dp,
 ) {
     val textAlign = if (prepared.rightAligned) TextAlign.Right else TextAlign.Left
 
     @Composable
     fun Accompaniments(lines: List<PreparedLine>, before: Boolean) {
         for (line in lines) key(line) {
-            val visible by remember(line, currentTimeProvider) {
+            val visible by remember(line, prepared.source.start, currentTimeProvider, isSelected) {
                 derivedStateOf {
-                    val time = currentTimeProvider().toLong()
-                    time >= line.source.start - AccompanimentVisibilityPaddingMs &&
-                        time <= line.source.end + AccompanimentVisibilityPaddingMs
+                    isSelected || currentTimeProvider().let { time ->
+                        time < prepared.source.start && time >= line.source.start && time < line.source.end
+                    }
                 }
             }
-            val origin = TransformOrigin(if (line.rightAligned) 1f else 0f, if (before) 1f else 0f)
-            val edge = if (before) Alignment.Bottom else Alignment.Top
             AnimatedVisibility(
                 visible = visible,
-                enter = fadeIn(spring(stiffness = 180f)) +
-                    scaleIn(spring(stiffness = 180f), initialScale = 0.96f, transformOrigin = origin) +
-                    expandVertically(spring(stiffness = 180f), expandFrom = edge, clip = false),
-                exit = fadeOut(spring(stiffness = 180f)) +
-                    scaleOut(spring(stiffness = 180f), targetScale = 0.96f, transformOrigin = origin) +
-                    shrinkVertically(spring(stiffness = 180f), shrinkTowards = edge, clip = false),
+                enter = EnterTransition.None,
+                exit = ExitTransition.None,
             ) {
+                val slotProgress by transition.animateFloat(
+                    transitionSpec = { AccompanimentSlotSpring },
+                    label = "Accompaniment slot",
+                ) { if (it == EnterExitState.Visible) 1f else 0f }
+                val appearance by transition.animateFloat(
+                    transitionSpec = {
+                        if (targetState == EnterExitState.Visible) {
+                            spring(AccompanimentEnterDampingRatio, AccompanimentEnterStiffness)
+                        } else {
+                            spring(stiffness = AccompanimentExitStiffness)
+                        }
+                    },
+                    label = "Accompaniment appearance",
+                ) { if (it == EnterExitState.Visible) 1f else 0f }
+                val origin = TransformOrigin(if (line.rightAligned) 1f else 0f, if (before) 1f else 0f)
                 LyricsLineItem(
                     isFocused = true, isRightAligned = line.rightAligned, onLineClicked = {}, onLinePressed = {},
                     blurRadius = { 0f }, blendMode = blendMode, activeAlpha = 0.6f, inactiveAlpha = 0.2f,
                     isInteractive = false,
-                    modifier = Modifier.padding(vertical = 8.dp),
+                    modifier = Modifier.layout { measurable, constraints ->
+                        val text = measurable.measure(constraints.copy(minHeight = 0))
+                        val spacing = accompanimentSpacing.roundToPx().coerceAtLeast(0)
+                        val fullHeight = text.height + spacing
+                        // Report the changing slot height to the list, including the gap next to the main lyric.
+                        val height = constraints.constrainHeight(
+                            (fullHeight * slotProgress.coerceIn(0f, 1f)).roundToInt(),
+                        )
+                        layout(text.width, height) {
+                            val progress = appearance.coerceIn(0f, 1f)
+                            val scale = AccompanimentRestScale + (1f - AccompanimentRestScale) * progress
+                            val clearance = height - text.height * scale
+                            if (progress > 0f && clearance >= 0f) {
+                                // Fade in as the complete layer fits, keeping its captions inside the slot.
+                                val gap = clearance.toInt().coerceAtMost(spacing)
+                                val y = if (before) height - gap - text.height else gap
+                                val roomAlpha = if (spacing > 0) (2f * clearance / spacing).coerceAtMost(1f) else 1f
+                                text.placeWithLayer(0, y) {
+                                    alpha = minOf(progress, roomAlpha)
+                                    scaleX = scale
+                                    scaleY = scale
+                                    transformOrigin = origin
+                                }
+                            }
+                        }
+                    },
                 ) {
                     PlayerPreparedKaraokeLine(
                         line, currentTimeProvider, activeColor, blendMode, showDebugRectangles, showTranslation,
-                        showPhonetic, glowEnabled, liftEnabled, longToneEnabled, hdrAccent = null,
+                        showPhonetic, glowEnabled, liftEnabled, longToneEnabled, hdrAccent = null, isSelected = visible,
+                        accompanimentSpacing = accompanimentSpacing,
                     )
                 }
             }
         }
     }
 
-    val rows = remember(prepared) { prepared.rows.map(::PlayerKaraokeRow) }
+    val density = LocalDensity.current
+    val rows = remember(prepared, density, liftEnabled, longToneEnabled) {
+        layoutPlayerKaraokeRows(prepared.rows, density, liftEnabled, longToneEnabled)
+    }
     val masks = if (hdrAccent != null && glowEnabled && longToneEnabled) {
         remember(rows, currentTimeProvider, liftEnabled) {
             rows.filter { it.glowGroups.isNotEmpty() }.map { row ->
                 val active = derivedStateOf { row.isGlowActive(currentTimeProvider()) }
                 PlayerLyricHdrAccent.Mask(
-                    bounds = row.prepared.bounds,
+                    bounds = row.prepared.bounds.translate(Offset(0f, row.offsetY)),
                     isActive = { active.value },
                     draw = {
                         with(row) {
@@ -497,14 +680,14 @@ private fun PlayerPreparedKaraokeLine(
         }
     }
 
+    val translation = prepared.translation.takeIf { showTranslation }
     Column(
         Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
         horizontalAlignment = if (prepared.rightAligned) AbsoluteAlignment.Right else AbsoluteAlignment.Left,
     ) {
         Accompaniments(prepared.before, before = true)
         if (rows.isNotEmpty()) Canvas(
-            Modifier.fillMaxWidth().height(with(LocalDensity.current) { prepared.height.toDp() })
+            Modifier.fillMaxWidth().height(with(density) { (prepared.height + rows.last().offsetY).toDp() })
                 .then(
                     if (hdrAccent != null && masks.isNotEmpty()) {
                         Modifier.onGloballyPositioned { coordinates ->
@@ -521,17 +704,20 @@ private fun PlayerPreparedKaraokeLine(
                 draw(time, activeColor, showDebugRectangles, showPhonetic, glowEnabled, liftEnabled, longToneEnabled, false)
             }
         }
-        if (showTranslation) prepared.translation?.let { translation ->
+        if (translation != null) {
             Text(
                 prepared.source.translation.orEmpty(),
+                modifier = Modifier.padding(top = if (rows.isNotEmpty()) KaraokeCaptionSpacing else 0.dp),
                 color = activeColor.copy(alpha = 0.4f),
                 textAlign = textAlign,
                 style = translation.layoutInput.style,
             )
         }
         if (showPhonetic) prepared.phonetic?.let { phonetic ->
+            val spacing = if (rows.isNotEmpty() || translation != null) KaraokeCaptionSpacing else 0.dp
             Text(
                 prepared.source.phonetic.orEmpty(),
+                modifier = Modifier.padding(top = spacing),
                 color = activeColor.copy(alpha = 0.6f),
                 textAlign = textAlign,
                 style = phonetic.layoutInput.style,

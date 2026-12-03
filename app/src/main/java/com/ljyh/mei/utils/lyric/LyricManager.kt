@@ -14,6 +14,7 @@ import com.ljyh.mei.data.model.qq.u.LyricResult
 import com.ljyh.mei.data.model.qq.u.SearchResult
 import com.ljyh.mei.data.model.room.CachedLyric
 import com.ljyh.mei.data.model.room.QQSong
+import com.ljyh.mei.data.model.wordTimedRomanization
 import com.ljyh.mei.data.network.Resource
 import com.ljyh.mei.source.lyrics.LyricRepository
 import com.ljyh.mei.di.repository.CachedLyricRepository
@@ -595,7 +596,9 @@ class LyricManager @Inject constructor(
                     }
                     if (dueted != null && dueted.lyricLine.lines.isNotEmpty()) {
                         val phonetics = when (dueted.source) {
-                            LyricSource.NetEaseCloudMusic -> netease.lyric.romalrc?.lyric
+                            LyricSource.NetEaseCloudMusic -> if (dueted.isVerbatim) {
+                                netease.lyric.wordTimedRomanization
+                            } else netease.lyric.romalrc?.lyric
                             LyricSource.QQMusic -> qqSource?.lyric?.roma
                             else -> null
                         }
