@@ -50,14 +50,23 @@ internal class ExternalMediaPlayer(private val source: Player) : ForwardingSimpl
     override fun getState(): State {
         val state = super.getState()
         val mediaId = source.currentMediaItem?.mediaId
-        val title = lyric.takeIf { mediaId != null && mediaId == lyricMediaId }
+        val lyricTitle = lyric.takeIf { mediaId != null && mediaId == lyricMediaId }
         val artwork = artworkData.takeIf {
             mediaId != null && mediaId == artworkMediaId && state.currentMetadata.artworkUri == artworkUri
         }
-        if (title == null && artwork == null) return state
-        val metadata = state.currentMetadata.buildUpon().apply {
-            if (title != null) setTitle(title)
-            if (artwork != null && state.currentMetadata.artworkData == null) {
+        if (lyricTitle == null && artwork == null) return state
+        val original = state.currentMetadata
+        val metadata = original.buildUpon().apply {
+            if (lyricTitle != null) {
+                val originalTitle = original.title?.takeIf { it.isNotBlank() } ?: original.displayTitle
+                val songAndArtist = listOfNotNull(originalTitle, original.artist)
+                    .filter { it.isNotBlank() }.joinToString(" - ").ifEmpty { null }
+                setTitle(lyricTitle)
+                setDisplayTitle(lyricTitle)
+                setArtist(songAndArtist)
+                setSubtitle(songAndArtist)
+            }
+            if (artwork != null && original.artworkData == null) {
                 setArtworkData(artwork, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
             }
         }.build()

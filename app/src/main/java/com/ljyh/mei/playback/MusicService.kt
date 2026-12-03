@@ -315,7 +315,7 @@ class MusicService : MediaLibraryService(),
         }
         usbAudioOutput.setEnabled(audioOutputMode == AudioOutputMode.UsbBitPerfect)
         flymeNotificationProvider = FlymeLyricsNotificationProvider(
-            PlaybackNotificationProvider(this, NOTIFICATION_ID, CHANNEL_ID) { player.mediaMetadata.title },
+            PlaybackNotificationProvider(this, NOTIFICATION_ID, CHANNEL_ID),
             ::triggerNotificationUpdate,
         )
         setMediaNotificationProvider(flymeNotificationProvider)

@@ -14,6 +14,7 @@ import com.ljyh.mei.data.model.metadata
 import com.ljyh.mei.ui.model.LyricData
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.lyric.LyricManager
+import com.ljyh.mei.utils.lyric.lyricStorageKey
 import io.github.proify.lyricon.provider.LyriconFactory
 import io.github.proify.lyricon.provider.LyriconProvider
 import io.github.proify.lyricon.provider.service.addConnectionListener
@@ -187,21 +188,21 @@ internal class SystemLyricsBridge(
     private fun syncBluetoothLyrics() {
         bluetoothLyricsJob?.cancel()
         bluetoothLyricsJob = null
-        val current = metadata
-        if (!bluetoothLyricsEnabled || current == null) {
+        val item = player.currentMediaItem
+        val current = item?.metadata
+        if (!bluetoothLyricsEnabled || item == null || current == null) {
             colorOsPublisher.setExternalLyrics(null, null)
             return
         }
-        val data = lyricManager.lyricData.value.takeIf { lyricManager.songId == current.id.toString() }
-        val song = current.toSystemLyricSong(data)
+        val data = lyricManager.lyricData.value.takeIf { lyricManager.songId == current.lyricStorageKey() }
+        val lines = current.toSystemLyricSong(data).lyrics.orEmpty()
         bluetoothLyricsJob = scope.launch {
-            while (isActive && player.currentMediaItem?.mediaId == song.id) {
+            while (isActive && player.currentMediaItem?.mediaId == item.mediaId) {
                 val position = player.currentPosition.coerceAtLeast(0L)
-                val lines = song.lyrics.orEmpty()
                 // Hold the latest started line through instrumental gaps and the outro.
                 val line = lines.lastOrNull { position >= it.begin }
                 // Only platform metadata changes; the app and sharing providers retain the song title.
-                colorOsPublisher.setExternalLyrics(song.id, line?.text)
+                colorOsPublisher.setExternalLyrics(item.mediaId, line?.text)
                 if (!player.isPlaying) break
                 val nextBoundary = lines.firstOrNull { it.begin > position }?.begin ?: break
                 val waitMs = ((nextBoundary - position) / player.playbackParameters.speed.toDouble()).toLong()
