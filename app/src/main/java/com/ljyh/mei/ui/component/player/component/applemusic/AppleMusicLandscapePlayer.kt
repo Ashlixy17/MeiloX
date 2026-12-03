@@ -12,6 +12,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -67,7 +68,7 @@ fun AppleMusicLandscapePlayer(
     val expandPlayer: () -> Unit = { sheetLayers?.expand() }
     val scope = rememberCoroutineScope()
     var pendingExpansion by remember { mutableStateOf<Job?>(null) }
-    var narrowPage by remember { mutableStateOf(AppleMusicPlayerPage.Artwork) }
+    var narrowPage by rememberSaveable { mutableStateOf(AppleMusicPlayerPage.Artwork) }
     val lyricsRequest = LocalPlayerLyricsRequest.current
     LaunchedEffect(lyricsRequest?.value) {
         if (lyricsRequest?.value == true) {

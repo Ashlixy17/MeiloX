@@ -52,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.State
@@ -144,7 +145,7 @@ fun AppleMusicPlayer(
 
     // --- Apple Music 特定状态 ---
     val lyricsRequest = LocalPlayerLyricsRequest.current
-    var page by remember {
+    var page by rememberSaveable {
         mutableStateOf(if (lyricsRequest?.value == true) AppleMusicPlayerPage.Lyrics else AppleMusicPlayerPage.Artwork)
     }
     LaunchedEffect(lyricsRequest?.value) {
@@ -156,7 +157,7 @@ fun AppleMusicPlayer(
     val showLyrics = page == AppleMusicPlayerPage.Lyrics
     val showQueue = page == AppleMusicPlayerPage.Queue
     val showDetail = page != AppleMusicPlayerPage.Artwork
-    var lastDetailPage by remember { mutableStateOf(AppleMusicPlayerPage.Lyrics) }
+    var lastDetailPage by rememberSaveable { mutableStateOf(AppleMusicPlayerPage.Lyrics) }
     var playerBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
     var albumTextCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var headerTextCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }

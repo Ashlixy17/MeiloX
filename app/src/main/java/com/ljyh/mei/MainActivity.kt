@@ -78,6 +78,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.State
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.contentDescription
@@ -236,7 +237,6 @@ import com.ljyh.mei.ui.component.VersionUpdateAlert
 import com.ljyh.mei.ui.screen.about.StartupUpdate
 import com.ljyh.mei.ui.screen.about.StartupUpdateViewModel
 import com.ljyh.mei.ui.component.player.BottomSheetPlayer
-import com.ljyh.mei.ui.component.player.FloatingLyricsPipBackdrop
 import com.ljyh.mei.ui.component.player.FloatingLyricsPipScreen
 import com.ljyh.mei.ui.component.player.LocalPlayerLyricsRequest
 import com.ljyh.mei.ui.component.player.floatingLyricsPipParams
@@ -287,7 +287,6 @@ import io.github.neoruaa.glasmio.core.defaultGlassColors
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
-import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import com.ljyh.mei.ui.screen.Index
 import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.ui.screen.account.NeteaseLegacyWebSessionNotice
@@ -317,7 +316,6 @@ import com.ljyh.mei.utils.rememberPreference
 import com.ljyh.mei.utils.rememberEnumPreference
 import com.ljyh.mei.widget.MusicWidgets
 import com.ljyh.mei.widget.decodeWidgetContent
-import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
@@ -504,6 +502,7 @@ class MainActivity : ComponentActivity() {
             var playerConnection by remember { mutableStateOf<PlayerConnection?>(null) }
             var playerVisibilitySynchronized by remember { mutableStateOf(false) }
             val playerLyricsRequest = remember { mutableStateOf(false) }
+            val playerSavedState = rememberSaveableStateHolder()
             var clipboardLink by remember { mutableStateOf<com.ljyh.mei.source.core.OwnedSourceLink?>(null) }
             var clipboardInspected by rememberSaveable { mutableStateOf(false) }
             val startupUpdate by startupUpdates.pending.collectAsStateWithLifecycle()
@@ -668,31 +667,14 @@ class MainActivity : ComponentActivity() {
                 )
                 // The regular page backdrop is a static color, so avoid recording a full-screen
                 // layer just to replay the same pixels for every glass consumer.
-                val staticGlassBackdrop = rememberCanvasBackdrop(glassColors.groupedBackground)
-                // Picture-in-picture still needs a recorded cover image backdrop.
-                val pipBackdrop = rememberLayerBackdrop()
-                val glassBackdrop = if (pictureInPictureMode && playerConnection != null) {
-                    pipBackdrop
-                } else {
-                    staticGlassBackdrop
-                }
-                // Keep the base page backdrop and the bottom controls' sample
-                // layer separate. Page glass samples [glassBackdrop], while the
-                // bottom layer records the page after it has rendered. Controls
-                // then sample [bottomBackdrop] without sampling themselves.
-                val bottomBackdrop = rememberLayerBackdrop()
+                val glassBackdrop = rememberCanvasBackdrop(glassColors.groupedBackground)
                 val pageContentBackdrop = rememberLayerBackdrop()
-                // Sample [pageContentBackdrop] directly in normal mode so bottom controls do not
+                // Sample the page content directly so bottom controls do not
                 // pull GlasmioNavigationHeader's own nested backdrop DAG into every prepareTree walk.
-                val bottomControlsSource = if (pictureInPictureMode && playerConnection != null) {
-                    bottomBackdrop
-                } else {
-                    pageContentBackdrop
-                }
                 // Popups are hosted in a separate Android window. Wrap the recorded page layer
                 // before combining it so its sample coordinates use the popup's real screen
                 // position rather than the popup-local overshoot origin.
-                val bottomControlsBackdrop = rememberSharedGlassBackdrop(glassBackdrop, bottomControlsSource)
+                val bottomControlsBackdrop = rememberSharedGlassBackdrop(glassBackdrop, pageContentBackdrop)
                 CompositionLocalProvider(
                     com.ljyh.mei.ui.local.LocalAppPreferences provides navigationPreferences,
                     LocalGlassBackdrop provides glassBackdrop,
@@ -720,7 +702,7 @@ class MainActivity : ComponentActivity() {
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.background)
+                            .background(if (pictureInPictureMode) Color.Black else MaterialTheme.colorScheme.background)
                             .nestedScroll(navigationScroll.nestedScrollConnection)
                             .onSizeChanged {
                                 isMeasured = true
@@ -1181,6 +1163,10 @@ class MainActivity : ComponentActivity() {
                     val searchToolbarVisible = active && !(isLandscape && adaptiveNavigation.sidebarExpanded)
                     val landscapeTopSearchOverlay = isLandscape && searchToolbarVisible
                     val alternateVersionPicker = rememberTrackAlternateVersionPicker(sourceRouter.registry, sourcePreferences, database)
+                    if (pictureInPictureMode) {
+                        playerConnection?.let { FloatingLyricsPipScreen(playerConnection = it) }
+                        return@BoxWithConstraints
+                    }
                     CompositionLocalProvider(
                         com.ljyh.mei.ui.local.LocalSelectionToolbar provides selectionToolbar,
                         LocalDatabase provides database,
@@ -1193,7 +1179,7 @@ class MainActivity : ComponentActivity() {
                     GlasmioAdaptiveNavigationScaffold(
                         state = adaptiveNavigation,
                         layout = if (isLandscape) GlasmioNavigationLayout.TopTabs else GlasmioNavigationLayout.BottomBar,
-                        sidebarEnabled = !pictureInPictureMode && selectionToolbar.content.value == null,
+                        sidebarEnabled = selectionToolbar.content.value == null,
                         extendContentUnderSidebar = true,
                         contentBackdrop = pageContentBackdrop,
                         sidebar = {
@@ -1271,52 +1257,28 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             CompositionLocalProvider(LocalPlayerLyricsRequest provides playerLyricsRequest) {
-                                if (selectionToolbar.content.value == null) AnimatedMiniPlayerLayer(
-                                    motion = miniPlayerChromeMotion,
-                                    hint = miniPlayerHint,
-                                    centerTravel = miniPlayerCenterTravel,
-                                    searchVerticalOffset = searchMiniPlayerOffset,
-                                    searchBoundsState = adaptiveNavigation.tabBarBounds,
-                                    locatorBottomPadding = locatorBottomPadding,
-                                    playlistLocateHost = playlistLocateHost,
-                                    topBarMode = isLandscape,
-                                    state = playerBottomSheetState,
-                                    backdrop = bottomControlsBackdrop,
-                                    pageVisible = pageVisible,
-                                    pageDarkAppearance = pageDarkAppearance,
-                                    onBackgroundReadyChanged = onPlayerBackgroundReadyChanged,
-                                )
+                                if (selectionToolbar.content.value == null) {
+                                    playerSavedState.SaveableStateProvider("player") {
+                                        AnimatedMiniPlayerLayer(
+                                            motion = miniPlayerChromeMotion,
+                                            hint = miniPlayerHint,
+                                            centerTravel = miniPlayerCenterTravel,
+                                            searchVerticalOffset = searchMiniPlayerOffset,
+                                            searchBoundsState = adaptiveNavigation.tabBarBounds,
+                                            locatorBottomPadding = locatorBottomPadding,
+                                            playlistLocateHost = playlistLocateHost,
+                                            topBarMode = isLandscape,
+                                            state = playerBottomSheetState,
+                                            backdrop = bottomControlsBackdrop,
+                                            pageVisible = pageVisible,
+                                            pageDarkAppearance = pageDarkAppearance,
+                                            onBackgroundReadyChanged = onPlayerBackgroundReadyChanged,
+                                        )
+                                    }
+                                }
                             }
                         },
                     ) {
-                        if (pictureInPictureMode && playerConnection != null) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .layerBackdrop(pipBackdrop)
-                                    .trackBackdropPosition(pipBackdrop),
-                            ) {
-                                FloatingLyricsPipBackdrop(playerConnection = playerConnection!!)
-                            }
-                        }
-
-                        if (pictureInPictureMode && playerConnection != null) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer()
-                                    .layerBackdrop(bottomBackdrop)
-                                    .trackBackdropPosition(bottomBackdrop),
-                            ) {
-                                CompositionLocalProvider(
-                                    // Child glass controls sample the base page,
-                                    // never the bottom sample layer they create.
-                                    LocalGlassBackdrop provides glassBackdrop,
-                                ) {
-                                    FloatingLyricsPipScreen(playerConnection = playerConnection!!)
-                                }
-                            }
-                        } else {
                             // Page content is the backdrop source for the
                             // floating mini player and bottom controls. Its own
                             // glass controls sample the static backdrop instead
@@ -1368,7 +1330,7 @@ class MainActivity : ComponentActivity() {
                                             LibrarySharePresenter(bottomControlsBackdrop) {
                                                 val frame = headerMotion.frame.value
                                                 val route = navController.currentRoute
-                                                !isLandscape && !pictureInPictureMode &&
+                                                !isLandscape &&
                                                     !playerBottomSheetState.isContentVisible &&
                                                     !playerBottomSheetState.isDragging &&
                                                     selectionToolbar.content.value == null &&
@@ -1723,7 +1685,6 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
-                            }
                         AnimatedVisibility(
                             visible = searchToolbarVisible,
                             enter = fadeIn(),
@@ -1860,8 +1821,8 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                         )
-                        if (!pictureInPictureMode) com.ljyh.mei.ui.screen.source.SourcePlatformEffectHost(sourceEffects)
-                        if (!pictureInPictureMode) TrackAlternateVersionSheet(
+                        com.ljyh.mei.ui.screen.source.SourcePlatformEffectHost(sourceEffects)
+                        TrackAlternateVersionSheet(
                             alternateVersionPicker,
                             sourceFeatures,
                             currentRoute = { navController.currentRoute },
@@ -1882,7 +1843,7 @@ class MainActivity : ComponentActivity() {
                             }
                             GlasmioAlertDialog(
                                 onDismissRequest = dismissNotice,
-                                visible = showCompatibilityNotice && !pictureInPictureMode,
+                                visible = showCompatibilityNotice,
                                 title = stringResource(R.string.legacy_appearance_notice_title),
                                 message = stringResource(R.string.legacy_appearance_notice_message),
                                 buttons = listOf(
@@ -1890,7 +1851,7 @@ class MainActivity : ComponentActivity() {
                                 ),
                             )
                         }
-                        if (!showCompatibilityNotice && !pictureInPictureMode) {
+                        if (!showCompatibilityNotice) {
                             VersionUpdateAlert(
                                 result = (startupUpdate as? StartupUpdate.App)?.release,
                                 onDismiss = startupUpdates::dismiss,

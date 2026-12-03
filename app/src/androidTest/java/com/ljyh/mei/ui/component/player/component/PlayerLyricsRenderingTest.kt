@@ -104,7 +104,6 @@ import com.ljyh.mei.constants.NormalLyricTextWeightKey
 import com.ljyh.mei.constants.TranslationLyricTextWeightKey
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.ui.component.player.AutoMixVisuals
-import com.ljyh.mei.ui.component.player.FloatingLyricsPipContent
 import com.ljyh.mei.ui.component.player.component.applemusic.playerAdditiveBlend
 import com.ljyh.mei.ui.component.player.component.applemusic.playerContentFade
 import com.ljyh.mei.ui.component.player.component.sheet.LyricSelectionSheet
@@ -321,39 +320,61 @@ class PlayerLyricsRenderingTest {
     }
 
     @Test
-    fun floatingLyricsRemainReadableWhenTheCardThemeChanges() {
-        val isDark = mutableStateOf(false)
-        val lines = listOf("Current lyric", "Translated lyric", "Next lyric")
+    fun floatingLyricsShowOnlyTheCurrentAndOptionalUpcomingRows() {
+        val currentPosition = mutableStateOf(2_000)
+        val showUpcomingLine = mutableStateOf(true)
+        val showTranslation = mutableStateOf(true)
+        val karaokeLine = KaraokeLine.MainKaraokeLine(
+            syllables = listOf(KaraokeSyllable("Current words", 1_000, 4_000)),
+            translation = "Current translation",
+            alignment = KaraokeAlignment.Start,
+            start = 1_000,
+            end = 4_000,
+        )
+        val lyrics = SyncedLyrics(lines = listOf(
+            karaokeLine,
+            SyncedLine("Upcoming lyric", null, 4_000, 7_000),
+            SyncedLine("Later lyric", null, 7_000, 10_000),
+        ))
         compose.setContent {
             MaterialTheme {
-                CompositionLocalProvider(
-                    LocalGlassColors provides defaultGlassColors(isDark.value),
-                    LocalGlassBackdrop provides emptyBackdrop(),
-                ) {
-                    Box(Modifier.width(320.dp).height(180.dp)) {
-                        FloatingLyricsPipContent(lines[0], lines[1], lines[2], 1f)
-                    }
+                Box(Modifier.width(288.dp).height(162.dp).background(Color.Black)) {
+                    PlayerLyricsView(
+                        listState = rememberLazyListState(),
+                        lyrics = lyrics,
+                        currentPosition = { currentPosition.value },
+                        onLineClicked = {},
+                        onLinePressed = {},
+                        isManualScrolling = false,
+                        isInteractive = false,
+                        normalLineTextStyle = TextStyle(fontSize = 18.sp),
+                        translationLineTextStyle = TextStyle(fontSize = 12.sp),
+                        offset = 8.dp,
+                        keepAliveZone = 0.dp,
+                        topFadeHeight = 0.dp,
+                        bottomFadeHeight = 0.dp,
+                        useBlurEffect = false,
+                        showTranslation = showTranslation.value,
+                        showUpcomingLine = showUpcomingLine.value,
+                    )
                 }
             }
         }
 
-        fun assertReadable(dark: Boolean) {
-            val background = defaultGlassColors(dark).elevatedBackground.luminance()
-            for (line in lines) {
-                val pixels = compose.onNodeWithText(line).assertIsDisplayed().captureToImage().toPixelMap()
-                var foregroundPixels = 0
-                for (y in 0 until pixels.height) {
-                    for (x in 0 until pixels.width) {
-                        if (kotlin.math.abs(pixels[x, y].luminance() - background) > 0.15f) foregroundPixels++
-                    }
-                }
-                assertTrue("$line must contrast with its ${if (dark) "dark" else "light"} card", foregroundPixels > 20)
-            }
-        }
+        compose.onNodeWithText("Current translation").assertIsDisplayed()
+        compose.onNodeWithText("Upcoming lyric").assertIsDisplayed()
+        compose.onNodeWithText("Later lyric").assertDoesNotExist()
 
-        assertReadable(dark = false)
-        compose.runOnIdle { isDark.value = true }
-        assertReadable(dark = true)
+        compose.runOnIdle { showUpcomingLine.value = false }
+        compose.onNodeWithText("Current translation").assertIsDisplayed()
+        compose.onNodeWithText("Upcoming lyric").assertDoesNotExist()
+
+        compose.runOnIdle { showTranslation.value = false }
+        compose.onNodeWithText("Current translation").assertDoesNotExist()
+
+        compose.runOnIdle { currentPosition.value = 5_000 }
+        compose.onNodeWithText("Upcoming lyric").assertIsDisplayed()
+        compose.onNodeWithText("Later lyric").assertDoesNotExist()
     }
 
     @Test

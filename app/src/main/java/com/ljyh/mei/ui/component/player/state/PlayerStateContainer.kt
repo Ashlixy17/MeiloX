@@ -3,6 +3,7 @@ package com.ljyh.mei.ui.component.player.state
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -11,6 +12,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -37,7 +39,9 @@ import timber.log.Timber
 @UnstableApi
 class PlayerStateContainer(
     val playerViewModel: PlayerViewModel,
-    val playerConnection: PlayerConnection
+    val playerConnection: PlayerConnection,
+    internal val landscapeDetailVisible: MutableState<Boolean>,
+    internal val landscapeQueueSelected: MutableState<Boolean>,
 ) {
     var sliderPosition by mutableFloatStateOf(playerConnection.player.currentPosition.coerceAtLeast(0L).toFloat())
         internal set
@@ -94,9 +98,6 @@ class PlayerStateContainer(
     lateinit var isFMMode: State<Boolean>
         internal set
 
-    internal val landscapeDetailVisible = mutableStateOf(true)
-    internal val landscapeQueueSelected = mutableStateOf(false)
-
     var controlsVisible by mutableStateOf(true)
         internal set
 
@@ -138,11 +139,14 @@ fun rememberPlayerStateContainer(
     playerConnection: PlayerConnection,
     progressUpdatesEnabled: Boolean = true,
 ): PlayerStateContainer {
-
+    val landscapeDetailVisible = rememberSaveable { mutableStateOf(true) }
+    val landscapeQueueSelected = rememberSaveable { mutableStateOf(false) }
     val container = remember(playerConnection) {
         PlayerStateContainer(
             playerViewModel = playerViewModel,
-            playerConnection = playerConnection
+            playerConnection = playerConnection,
+            landscapeDetailVisible = landscapeDetailVisible,
+            landscapeQueueSelected = landscapeQueueSelected,
         )
     }
 

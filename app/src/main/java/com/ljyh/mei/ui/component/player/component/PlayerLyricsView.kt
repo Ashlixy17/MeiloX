@@ -60,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.BlurEffect
@@ -75,6 +76,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -109,6 +112,7 @@ private data class FocusState(
     val firstIndex: Int,
     val allIndices: List<Int>,
     val quietInterval: IntRange?,
+    val upcomingIndex: Int?,
 )
 
 private const val DimLyricBrightness = 0.4f
@@ -172,7 +176,10 @@ internal fun lyricControlsFadeBrush(
     )
 }
 
-/** Renders lyrics while the caller owns automatic scrolling and manual browsing state. */
+/**
+ * Renders lyrics while the caller owns automatic scrolling and manual browsing state.
+ * A non-null [showUpcomingLine] limits the floating window to the focused rows and optionally one upcoming row.
+ */
 @OptIn(ExperimentalAnimationApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun PlayerLyricsView(
@@ -227,6 +234,7 @@ internal fun PlayerLyricsView(
     isBrowsing: Boolean = false,
     hdrAccent: PlayerLyricHdrAccent? = null,
     renderWindows: List<KaraokeRenderTimeWindow?>? = null,
+    showUpcomingLine: Boolean? = null,
 ) {
     val stableNormalTextStyle = remember(normalLineTextStyle) { normalLineTextStyle }
     val stableAccompanimentTextStyle =
@@ -287,12 +295,18 @@ internal fun PlayerLyricsView(
         lyricAccompanimentOwners(lyrics.lines)
     }
 
-    val lyricsFocusState = remember(lyrics, accompanimentToMainMap, quietIntervals) {
+    val lyricsFocusState = remember(lyrics, accompanimentToMainMap, quietIntervals, showUpcomingLine) {
         derivedStateOf {
             val time = timeProvider()
             val activeIndices = activeMainLyricLineIndices(lyrics.lines, time, accompanimentToMainMap)
             val first = activeIndices.firstOrNull() ?: upcomingMainLyricLineIndex(lyrics.lines, time)
-            FocusState(first, activeIndices, lyricQuietIntervalAt(quietIntervals, time))
+            val upcoming = if (showUpcomingLine == true) {
+                val last = activeIndices.lastOrNull() ?: first
+                (last + 1 until lyrics.lines.size).firstOrNull {
+                    lyrics.lines[it] !is KaraokeLine.AccompanimentKaraokeLine
+                }
+            } else null
+            FocusState(first, activeIndices, lyricQuietIntervalAt(quietIntervals, time), upcoming)
         }
     }
 
@@ -380,6 +394,15 @@ internal fun PlayerLyricsView(
                         val isCurrentFocusLine by remember(lyricsFocusState, index) {
                             derivedStateOf { index in lyricsFocusState.value.allIndices }
                         }
+                        val visibleInFloatingWindow = if (showUpcomingLine == null) true else {
+                            val visible by remember(lyricsFocusState, index) {
+                                derivedStateOf {
+                                    val focus = lyricsFocusState.value
+                                    index == focus.firstIndex || index in focus.allIndices || index == focus.upcomingIndex
+                                }
+                            }
+                            visible
+                        }
                         val isLineRtl =
                             when (line) {
                                 is KaraokeLine -> {
@@ -430,6 +453,11 @@ internal fun PlayerLyricsView(
                                     "${line.start}-${line.end}-$index-$placementGeneration",
                                     isManualScrolling,
                                     stiffness = dynamicStiffness
+                                )
+                                // Preserve row measurements so revealing a line cannot shift the scroll target.
+                                .then(
+                                    if (visibleInFloatingWindow) Modifier
+                                    else Modifier.drawWithContent {}.clearAndSetSemantics { hideFromAccessibility() },
                                 ),
                             horizontalAlignment = if (isVisualRightAligned) Alignment.End else Alignment.Start
                         ) {

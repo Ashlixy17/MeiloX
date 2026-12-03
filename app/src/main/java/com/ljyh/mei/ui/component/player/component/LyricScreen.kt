@@ -81,8 +81,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import com.ljyh.mei.R
-import com.ljyh.mei.constants.TranslationLyricTextWeightKey
 import com.ljyh.mei.constants.AccompanimentLyricTextSizeKey
+import com.ljyh.mei.constants.FloatingLyricsFontScaleKey
+import com.ljyh.mei.constants.FloatingLyricsNextLineKey
+import com.ljyh.mei.constants.FloatingLyricsTranslationKey
 import com.ljyh.mei.constants.LyricGlowEnabledKey
 import com.ljyh.mei.constants.LyricLiftEnabledKey
 import com.ljyh.mei.constants.LyricLongToneEnabledKey
@@ -91,6 +93,7 @@ import com.ljyh.mei.constants.LyricTextSize
 import com.ljyh.mei.constants.LyricTranslationEnabledKey
 import com.ljyh.mei.constants.NormalLyricTextWeightKey
 import com.ljyh.mei.constants.NormalLyricTextSizeKey
+import com.ljyh.mei.constants.TranslationLyricTextWeightKey
 import com.ljyh.mei.data.model.metadata
 import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.ui.component.player.LocalAutoMixVisuals
@@ -157,6 +160,7 @@ fun LyricScreen(
     lyricOffset: Dp = 48.dp,
     centerMainLyric: Boolean = false,
     mainLyricAnchorFraction: Float? = null,
+    floatingLyrics: Boolean = false,
 ) {
     val context = LocalContext.current
     val layoutDirection = LocalLayoutDirection.current
@@ -164,34 +168,48 @@ fun LyricScreen(
     val expanded by remember(sheet) { derivedStateOf { sheet == null || sheet.state.isExpanded } }
     val contentVisible by remember(sheet) { derivedStateOf { sheet == null || sheet.state.isContentVisible } }
     val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
-    val (normalLyricTextSize, _) = rememberEnumPreference(
-        NormalLyricTextSizeKey,
-        LyricTextSize.Size28
-    )
+    val fontScale = if (floatingLyrics) {
+        rememberPreference(FloatingLyricsFontScaleKey, 1f).value.coerceIn(.75f, 1.35f)
+    } else 1f
+    val primarySize = if (floatingLyrics) (18f * fontScale).sp else {
+        rememberEnumPreference(NormalLyricTextSizeKey, LyricTextSize.Size28).value.text.coerceIn(16, 48).sp
+    }
+    val translationSize = if (floatingLyrics) (12f * fontScale).sp else {
+        rememberEnumPreference(AccompanimentLyricTextSizeKey, LyricTextSize.Size18).value.text.coerceIn(16, 36).sp
+    }
     val (primaryWeight, _) = rememberPreference(NormalLyricTextWeightKey, 700)
-    val (translationLyricTextSize, _) = rememberEnumPreference(
-        AccompanimentLyricTextSizeKey,
-        LyricTextSize.Size18
-    )
     val (translationWeight, _) = rememberPreference(TranslationLyricTextWeightKey, 700)
-    val (translationEnabled, _) = rememberPreference(LyricTranslationEnabledKey, true)
+    val translationEnabled = if (floatingLyrics) {
+        rememberPreference(FloatingLyricsTranslationKey, true).value
+    } else {
+        rememberPreference(LyricTranslationEnabledKey, true).value
+    }
+    val showUpcomingLine = if (floatingLyrics) rememberPreference(FloatingLyricsNextLineKey, true).value else null
     val (romanizationEnabled, _) = rememberPreference(LyricRomanizationEnabledKey, true)
     val (glowEnabled, _) = rememberPreference(LyricGlowEnabledKey, true)
     val (liftEnabled, _) = rememberPreference(LyricLiftEnabledKey, true)
     val (longToneEnabled, _) = rememberPreference(LyricLongToneEnabledKey, true)
     val mainTextStyle = LocalTextStyle.current.copy(
-        fontSize = normalLyricTextSize.text.coerceIn(16, 48).sp,
+        fontSize = primarySize,
         fontWeight = FontWeight(primaryWeight.coerceIn(100, 900)),
         textMotion = TextMotion.Animated,
     )
     val translationTextStyle = LocalTextStyle.current.copy(
-        fontSize = translationLyricTextSize.text.coerceIn(16, 36).sp,
+        fontSize = translationSize,
         fontWeight = FontWeight(translationWeight.coerceIn(100, 900)),
         textMotion = TextMotion.Animated,
     )
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val mainLyricAnchor = mainLyricAnchorFraction ?: if (centerMainLyric) 0.5f else null
+    val mainLyricAnchor = mainLyricAnchorFraction ?: if (centerMainLyric || floatingLyrics) 0.5f else null
+    var viewportHeightPx by remember { mutableIntStateOf(0) }
+    val focusOffset = if (floatingLyrics && viewportHeightPx > 0) {
+        val focusFraction = if (showUpcomingLine == true) .25f else .5f
+        with(density) { viewportHeightPx.toDp() * focusFraction }
+    } else lyricOffset
+    val lyricPadding = if (floatingLyrics) 0.dp else rendererVerticalPadding
+    val topFade = if (floatingLyrics) 10.dp else topFadeHeight
+    val bottomFade = if (floatingLyrics) 12.dp else bottomFadeHeight
     val autoMix = LocalAutoMixVisuals.current?.takeIf { active && contentVisible }
     val lyricManager = playerConnection.service.lyricManager
     val managerLyrics by lyricManager.lyricData.collectAsStateWithLifecycle()
@@ -318,6 +336,7 @@ fun LyricScreen(
                 .fillMaxWidth()
                 .weight(1f)
                 .onGloballyPositioned { badgeHostCoordinates = it }
+                .then(if (floatingLyrics) Modifier.onSizeChanged { viewportHeightPx = it.height } else Modifier)
                 .then(controlsGesture),
         ) {
             if (displayedLyrics.lyricLine.lines.isNotEmpty()) {
@@ -350,11 +369,10 @@ fun LyricScreen(
                             firstVisibleItemScrollOffset = initialScrollOffset,
                         )
                     }
-                    // Rows revealed by a within-screen jump need an existing placement
-                    // to animate from. Keep a full window laid out beyond each edge.
-                    val keepAliveZone = LocalConfiguration.current.screenHeightDp.dp
+                    // Rows revealed by a within-screen jump need an existing placement to animate from.
+                    val keepAliveZone = if (floatingLyrics) 48.dp else LocalConfiguration.current.screenHeightDp.dp
                     val keepAliveZonePx = with(LocalDensity.current) { keepAliveZone.roundToPx() }
-                    val lyricOffsetPx = with(LocalDensity.current) { lyricOffset.roundToPx() }
+                    val lyricOffsetPx = with(LocalDensity.current) { focusOffset.roundToPx() }
                     var focusPosition by remember(player) { mutableIntStateOf(initialPosition.toInt()) }
                     var renderPosition by remember(player) { mutableIntStateOf(initialPosition.toInt()) }
                     var placementGeneration by remember(player) { mutableIntStateOf(0) }
@@ -618,7 +636,7 @@ fun LyricScreen(
                                     }
                                 },
                                 modifier = Modifier
-                                    .padding(vertical = rendererVerticalPadding)
+                                    .padding(vertical = lyricPadding)
                                     .then(
                                         if (foregroundInteractive) Modifier
                                         else Modifier.clearAndSetSemantics { hideFromAccessibility() }
@@ -637,27 +655,31 @@ fun LyricScreen(
                                 // Keep the second inset and its former buffer clip, without
                                 // another full-viewport additive offscreen layer.
                                 listModifier = Modifier
-                                    .padding(vertical = rendererVerticalPadding)
+                                    .padding(vertical = lyricPadding)
                                     .clipToBounds(),
                                 normalLineTextStyle = mainTextStyle,
-                                accompanimentLineTextStyle = mainTextStyle.copy(fontSize = 18.sp),
+                                accompanimentLineTextStyle = mainTextStyle.copy(
+                                    fontSize = if (floatingLyrics) translationSize else 18.sp,
+                                ),
                                 translationLineTextStyle = translationTextStyle,
-                                offset = lyricOffset,
+                                offset = focusOffset,
                                 keepAliveZone = keepAliveZone,
                                 placementGeneration = placementGeneration,
-                                topFadeHeight = topFadeHeight,
-                                bottomFadeHeight = bottomFadeHeight,
+                                topFadeHeight = topFade,
+                                bottomFadeHeight = bottomFade,
                                 contentModifier = lyricContentModifier,
                                 controlsFadeRange = controlsFadeRange,
-                                isInteractive = foregroundInteractive,
+                                isInteractive = foregroundInteractive && !floatingLyrics,
                                 isolateFadeLayer = false,
                                 hdrAccent = hdrAccent,
+                                useBlurEffect = !floatingLyrics,
+                                showUpcomingLine = showUpcomingLine,
                             )
                             if (hdrAccent != null && Build.VERSION.SDK_INT >= 36) {
                                 hdrAccent.Overlay(
                                     modifier = Modifier.matchParentSize(),
-                                    topFadeHeight = topFadeHeight,
-                                    bottomFadeHeight = bottomFadeHeight,
+                                    topFadeHeight = topFade,
+                                    bottomFadeHeight = bottomFade,
                                     controlsFadeRange = controlsFadeRange,
                                     isVisible = { lyricAlpha.value == 1f && !manualScroll.isBrowsing },
                                 )
@@ -678,7 +700,7 @@ fun LyricScreen(
                         animateFrames = incomingVisible && isPlaying,
                         initialWidthPx = lyricWidthPx,
                         modifier = Modifier.fillMaxSize()
-                            .padding(vertical = rendererVerticalPadding)
+                            .padding(vertical = lyricPadding)
                             .then(
                                 if (incomingDominant) Modifier
                                 else Modifier.clearAndSetSemantics { hideFromAccessibility() },
@@ -692,17 +714,18 @@ fun LyricScreen(
                         glowEnabled = glowEnabled,
                         liftEnabled = liftEnabled,
                         longToneEnabled = longToneEnabled,
-                        lyricOffset = lyricOffset,
+                        lyricOffset = focusOffset,
                         mainLyricAnchor = mainLyricAnchor,
-                        rendererVerticalPadding = rendererVerticalPadding,
-                        topFadeHeight = topFadeHeight,
-                        bottomFadeHeight = bottomFadeHeight,
+                        rendererVerticalPadding = lyricPadding,
+                        topFadeHeight = topFade,
+                        bottomFadeHeight = bottomFade,
                         controlsFadeRange = controlsFadeRange,
+                        showUpcomingLine = showUpcomingLine,
                     )
                 }
             }
 
-            if (showSourceBadge && foregroundInteractive && displayedLyrics.lyricLine.lines.isNotEmpty()) {
+            if (!floatingLyrics && showSourceBadge && foregroundInteractive && displayedLyrics.lyricLine.lines.isNotEmpty()) {
                 LyricSourceBadge(
                     source = displayedLyrics.source,
                     modifier = Modifier
@@ -763,6 +786,7 @@ internal fun IncomingLyricLayer(
     topFadeHeight: Dp,
     bottomFadeHeight: Dp,
     controlsFadeRange: (Float) -> ClosedFloatingPointRange<Float>?,
+    showUpcomingLine: Boolean? = null,
 ) {
     val lines = lyricData.lyricLine.lines
     if (lines.isEmpty()) return
@@ -861,11 +885,13 @@ internal fun IncomingLyricLayer(
         modifier = modifier.onSizeChanged { lyricWidthPx = it.width },
         listModifier = Modifier.padding(vertical = rendererVerticalPadding).clipToBounds(),
         normalLineTextStyle = normalTextStyle,
-        accompanimentLineTextStyle = normalTextStyle.copy(fontSize = 18.sp),
+        accompanimentLineTextStyle = normalTextStyle.copy(
+            fontSize = if (showUpcomingLine == null) 18.sp else translationTextStyle.fontSize,
+        ),
         translationLineTextStyle = translationTextStyle,
         offset = lyricOffset,
         keepAliveZone = 0.dp,
-        useBlurEffect = true,
+        useBlurEffect = showUpcomingLine == null,
         showTranslation = translationEnabled,
         showPhonetic = romanizationEnabled,
         isVerbatim = lyricData.isVerbatim,
@@ -877,6 +903,7 @@ internal fun IncomingLyricLayer(
         precomputeLineLayouts = false,
         isolateFadeLayer = false,
         renderWindows = renderWindows,
+        showUpcomingLine = showUpcomingLine,
     )
 }
 
