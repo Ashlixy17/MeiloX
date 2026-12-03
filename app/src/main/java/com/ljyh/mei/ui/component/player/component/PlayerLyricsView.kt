@@ -21,10 +21,11 @@
 
 package com.ljyh.mei.ui.component.player.component
 
-import androidx.compose.animation.AnimatedVisibility
+import android.text.TextDirectionHeuristics
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -48,12 +49,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +78,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.text.TextStyle
@@ -98,13 +102,11 @@ import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeLine
 import com.mocharealm.accompanist.lyrics.core.model.synced.SyncedLine
 import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.KaraokeBreathingDots
 import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.KaraokeBreathingDotsDefaults
-import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.SyllableLayout
 import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.SyncedLineText
-import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.measureSyllablesAndDetermineAnimation
-import com.mocharealm.accompanist.lyrics.ui.utils.isRtl
-import com.mocharealm.accompanist.lyrics.ui.utils.modifier.springPlacement
+import com.mocharealm.accompanist.lyrics.ui.preparation.PreparedLine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -121,7 +123,8 @@ private const val LyricBrightnessSteps = 96
 private const val MaxLyricBlurDistance = 4
 private const val LyricBlurStepsPerPx = 2
 private const val MaxCachedLyricBlurPx = 24
-private val lyricFocusTransition = tween<Float>(300)
+// Brightness and blur share the native row-focus timing curve.
+private val lyricFocusTransition = tween<Float>(120, easing = CubicBezierEasing(0.33f, 0f, 0.20f, 0.10f))
 private val lyricRowShape = ContinuousRoundedRectangle(8.dp)
 
 private val lyricBrightnessFilters by lazy {
@@ -203,11 +206,7 @@ internal fun PlayerLyricsView(
     ),
     textColor: Color = Color.White,
     breathingDotsDefaults: KaraokeBreathingDotsDefaults = KaraokeBreathingDotsDefaults(),
-    phoneticTextStyle: TextStyle = normalLineTextStyle.copy(
-        fontSize = if (normalLineTextStyle.fontSize == androidx.compose.ui.unit.TextUnit.Unspecified) 13.sp
-            else (normalLineTextStyle.fontSize.value * 0.5f).coerceAtLeast(12f).sp,
-        fontWeight = FontWeight.Normal,
-    ),
+    phoneticTextStyle: TextStyle = lyricPhoneticStyle(normalLineTextStyle),
     blendMode: BlendMode = BlendMode.Plus,
     useBlurEffect: Boolean = true,
     showTranslation: Boolean = true,
@@ -218,6 +217,7 @@ internal fun PlayerLyricsView(
     blurDelta: Float = 3f,
     showDebugRectangles: Boolean = false,
     placementGeneration: Int = 0,
+    rowStagger: () -> LyricRowStagger? = { null },
     translationLineTextStyle: TextStyle = LocalTextStyle.current,
     topFadeHeight: Dp = 20.dp,
     bottomFadeHeight: Dp = 100.dp,
@@ -225,13 +225,14 @@ internal fun PlayerLyricsView(
     controlsFadeRange: (Float) -> ClosedFloatingPointRange<Float>? = { null },
     isInteractive: Boolean = true,
     precomputeLineLayouts: Boolean = true,
+    onPreparedLayouts: (Map<Int, PreparedLine>) -> Unit = {},
     isolateFadeLayer: Boolean = true,
     renderPosition: () -> Int = currentPosition,
     quietIntervals: List<IntRange> = remember(lyrics.lines) { lyricQuietIntervals(lyrics.lines) },
     glowEnabled: Boolean = true,
     liftEnabled: Boolean = true,
     longToneEnabled: Boolean = true,
-    isBrowsing: Boolean = false,
+    isBrowsing: () -> Boolean = { false },
     hdrAccent: PlayerLyricHdrAccent? = null,
     renderWindows: List<KaraokeRenderTimeWindow?>? = null,
     showUpcomingLine: Boolean? = null,
@@ -244,45 +245,54 @@ internal fun PlayerLyricsView(
     val translationTextStyle = translationLineTextStyle.copy(lineHeight = 1.2.em)
     val stableOffset = remember(offset) { offset }
     val stableBlendMode = remember(blendMode) { blendMode }
-    val inactiveRowBrightness = if (isBrowsing) BrowsingLyricBrightness else DimLyricBrightness
+    val browsing = isBrowsing()
+    val inactiveRowBrightness = if (browsing) BrowsingLyricBrightness else DimLyricBrightness
 
     val textMeasurer = rememberTextMeasurer()
+    val warmupTextMeasurer = rememberTextMeasurer(cacheSize = 0)
+    val density = LocalDensity.current
+    val flingBehavior = remember(density) { LyricFlingBehavior(with(density) { 5.dp.toPx() }) }
+    var listWidth by remember { mutableStateOf(0) }
+    val publishPreparedLayouts by rememberUpdatedState(onPreparedLayouts)
     val layoutCache = remember(
         lyrics,
         isVerbatim,
         stableNormalTextStyle,
+        stableAccompanimentTextStyle,
         stablePhoneticTextStyle,
-        textMeasurer,
+        translationTextStyle,
+        showPhonetic,
+        warmupTextMeasurer,
+        density,
+        listWidth,
         precomputeLineLayouts,
-    ) { mutableStateOf(emptyMap<Int, List<SyllableLayout>>()) }
+    ) { mutableStateOf(emptyMap<Int, PreparedLine>()) }
 
-    LaunchedEffect(layoutCache) {
+    LaunchedEffect(layoutCache, listState) {
         // The incoming mix layer only measures the rows it needs to show.
-        if (!isVerbatim || !precomputeLineLayouts) return@LaunchedEffect
-        layoutCache.value = withContext(Dispatchers.Default) {
-            val normalStyle = stableNormalTextStyle.copy(textDirection = TextDirection.Content)
-            val phoneticStyle = stablePhoneticTextStyle.copy(textDirection = TextDirection.Content)
-            val spaceWidth = textMeasurer.measure(" ", normalStyle).size.width.toFloat()
-            buildMap {
-                lyrics.lines.forEachIndexed { index, line ->
-                    ensureActive()
-                    if (line !is KaraokeLine.MainKaraokeLine) return@forEachIndexed
-                    val syllables = if (line.alignment == KaraokeAlignment.End) {
-                        line.syllables.dropLastWhile { it.content.isBlank() }
-                    } else line.syllables
-                    put(
-                        index,
-                        measureSyllablesAndDetermineAnimation(
-                            syllables = syllables,
-                            textMeasurer = textMeasurer,
-                            style = normalStyle,
-                            phoneticStyle = phoneticStyle,
-                            isAccompanimentLine = false,
-                            spaceWidth = spaceWidth,
-                        ),
-                    )
+        if (!isVerbatim || !precomputeLineLayouts || listWidth <= 0) return@LaunchedEffect
+        val width = with(density) { (listWidth - 2 * 16.dp.roundToPx()).coerceAtLeast(1).toFloat() }
+        snapshotFlow { listState.firstVisibleItemIndex / 8 * 8 }.collectLatest { start ->
+            val previous = layoutCache.value
+            val next = withContext(Dispatchers.Default) {
+                buildMap {
+                    val end = (start + 23).coerceAtMost(lyrics.lines.lastIndex)
+                    for (index in (start - 8).coerceAtLeast(0)..end) {
+                        ensureActive()
+                        val line = lyrics.lines[index] as? KaraokeLine.MainKaraokeLine ?: continue
+                        put(
+                            index,
+                            previous[index] ?: preparePlayerKaraokeLine(
+                                line, warmupTextMeasurer, stableNormalTextStyle, stableAccompanimentTextStyle,
+                                stablePhoneticTextStyle, translationTextStyle, width, density.density,
+                                showPhonetic, density.fontScale,
+                            ),
+                        )
+                    }
                 }
             }
+            layoutCache.value = next
+            publishPreparedLayouts(next)
         }
     }
 
@@ -320,10 +330,12 @@ internal fun PlayerLyricsView(
             Box(modifier = modifier.clipToBounds()) {
                 LazyColumn(
                     state = listState,
+                    flingBehavior = flingBehavior,
                     userScrollEnabled = isInteractive,
                     modifier = listModifier
                         .fillMaxSize()
                         .then(contentModifier)
+                        .onSizeChanged { listWidth = it.width }
                         .then(
                             if (settledAccent != null) {
                                 Modifier.onGloballyPositioned(settledAccent::positionViewport)
@@ -406,7 +418,9 @@ internal fun PlayerLyricsView(
                         val isLineRtl =
                             when (line) {
                                 is KaraokeLine -> {
-                                    remember(line.syllables) { line.syllables.any { it.content.isRtl() } }
+                                    remember(line.syllables) {
+                                        line.syllables.joinToString("") { it.content }.isLyricRtl()
+                                    }
                                 }
 
                                 else -> false
@@ -432,12 +446,6 @@ internal fun PlayerLyricsView(
                             }
                         }
 
-                        val dynamicStiffness by remember(distanceWeightState) {
-                            derivedStateOf {
-                                (240f - (distanceWeightState.value * 26f)).coerceAtLeast(65f)
-                            }
-                        }
-
                         val blurDistance by remember(distanceWeightState) {
                             derivedStateOf {
                                 distanceWeightState.value.coerceAtMost(MaxLyricBlurDistance)
@@ -447,12 +455,12 @@ internal fun PlayerLyricsView(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .springPlacement(
+                                .lyricRowMotion(
                                     this@LookaheadScope,
-                                    // A new key resets this node's spring without recreating the renderer.
-                                    "${line.start}-${line.end}-$index-$placementGeneration",
-                                    isManualScrolling,
-                                    stiffness = dynamicStiffness
+                                    generation = placementGeneration,
+                                    isBrowsing = { isBrowsing() || isManualScrolling },
+                                    rowIndex = index,
+                                    stagger = rowStagger,
                                 )
                                 // Preserve row measurements so revealing a line cannot shift the scroll target.
                                 .then(
@@ -467,14 +475,11 @@ internal fun PlayerLyricsView(
                                     focus.quietInterval.takeIf { index == focus.firstIndex && lyrics == currentLyrics }
                                 }
                             }
-                            AnimatedVisibility(quietInterval != null) {
-                                val lastInterval = remember { mutableStateOf(quietInterval) }
-                                SideEffect { if (quietInterval != null) lastInterval.value = quietInterval }
-                                val interval = quietInterval ?: lastInterval.value ?: return@AnimatedVisibility
+                            quietInterval?.let { interval ->
                                 KaraokeBreathingDots(
                                     alignment = when (val previous = lyrics.lines.getOrNull(index - 1) ?: line) {
                                         is KaraokeLine -> previous.alignment
-                                        is SyncedLine -> if (previous.content.isRtl()) KaraokeAlignment.End
+                                        is SyncedLine -> if (previous.content.isLyricRtl()) KaraokeAlignment.End
                                             else KaraokeAlignment.Start
                                         else -> KaraokeAlignment.Start
                                     },
@@ -482,12 +487,12 @@ internal fun PlayerLyricsView(
                                     endTimeMs = interval.last + 1,
                                     currentTimeProvider = renderTimeProvider,
                                     defaults = breathingDotsDefaults,
-                                    modifier = Modifier.padding(vertical = 12.dp)
+                                    trailingSpacing = 12.dp,
                                 )
                             }
 
 
-                            val targetBlurRadius = if (useBlurEffect && !isBrowsing && !isManualScrolling) {
+                            val targetBlurRadius = if (useBlurEffect && !browsing && !isManualScrolling) {
                                 blurDistance * blurDelta
                             } else 0f
 
@@ -534,7 +539,7 @@ internal fun PlayerLyricsView(
                                                 }
                                                 // Each row keeps the layout it entered with. Warmup supplies
                                                 // future rows instead of remeasuring already-visible text.
-                                                val precalculatedLayouts = remember(layoutCache, lyrics == currentLyrics, index) {
+                                                val precalculatedLayout = remember(layoutCache, lyrics == currentLyrics, index) {
                                                     if (lyrics == currentLyrics) {
                                                         Snapshot.withoutReadObservation { layoutCache.value[index] }
                                                     } else null
@@ -554,7 +559,8 @@ internal fun PlayerLyricsView(
                                                         glowEnabled = glowEnabled,
                                                         liftEnabled = liftEnabled,
                                                         longToneEnabled = longToneEnabled,
-                                                        precalculatedLayouts = precalculatedLayouts,
+                                                        precalculatedLayout = precalculatedLayout,
+                                                        translationTextStyle = translationTextStyle,
                                                         textMeasurer = textMeasurer,
                                                         hdrAccent = settledAccent?.takeIf {
                                                             isCurrentFocusLine && lyrics == currentLyrics
@@ -567,7 +573,13 @@ internal fun PlayerLyricsView(
                                 }
 
                                 is SyncedLine -> {
-                                    val isLineRtl = remember(line.content) { line.content.isRtl() }
+                                    val isLineRtl = remember(line.content) { line.content.isLyricRtl() }
+                                    val displayLine = remember(line) {
+                                        line.copy(
+                                            content = line.content.withSfProLyricDigits(),
+                                            translation = line.translation?.withSfProLyricDigits(),
+                                        )
+                                    }
                                     PlayerLyricsLineItem(
                                         isFocused = isCurrentFocusLine,
                                         isRightAligned = isLineRtl,
@@ -581,11 +593,12 @@ internal fun PlayerLyricsView(
                                         // Translation Text inherits this style; primary and phonetic text use explicit styles.
                                         CompositionLocalProvider(LocalTextStyle provides translationTextStyle) {
                                             SyncedLineText(
-                                                line = line,
+                                                line = displayLine,
                                                 isLineRtl = isLineRtl,
                                                 textStyle = stableNormalTextStyle.copy(lineHeight = 1.2.em),
                                                 textColor = textColor,
                                                 showTranslation = showTranslation,
+                                                translationTextStyle = translationTextStyle,
                                             )
                                         }
                                     }
@@ -603,6 +616,28 @@ internal fun PlayerLyricsView(
         }
     }
 }
+
+internal fun String.isLyricRtl(): Boolean =
+    TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(this, 0, length)
+
+internal fun String.withSfProLyricDigits(): String {
+    // SF Pro covers ASCII digits. Keep other characters in the source typography.
+    val firstDigit = indexOfFirst { it in '０'..'９' }
+    if (firstDigit < 0) return this
+    return buildString(length) {
+        append(this@withSfProLyricDigits, 0, firstDigit)
+        for (index in firstDigit until this@withSfProLyricDigits.length) {
+            val character = this@withSfProLyricDigits[index]
+            append(if (character in '０'..'９') '0' + (character - '０') else character)
+        }
+    }
+}
+
+internal fun lyricPhoneticStyle(style: TextStyle): TextStyle = style.copy(
+    fontSize = if (style.fontSize == androidx.compose.ui.unit.TextUnit.Unspecified) 13.sp
+        else (style.fontSize.value * 0.5f).coerceAtLeast(12f).sp,
+    fontWeight = FontWeight.Normal,
+)
 
 @Composable
 private fun PlayerLyricsLineItem(
@@ -666,7 +701,9 @@ private fun LineSyncedPhoneticText(
     showTranslation: Boolean,
     showPhonetic: Boolean,
 ) {
-    val content = remember(line.syllables) { line.syllables.joinToString("") { it.content } }
+    val content = remember(line.syllables) { line.syllables.joinToString("") { it.content }.withSfProLyricDigits() }
+    val translation = remember(line.translation) { line.translation?.withSfProLyricDigits() }
+    val phonetic = remember(line.phonetic) { line.phonetic?.withSfProLyricDigits() }
     val textAlign = if (isRightAligned) TextAlign.End else TextAlign.Start
     Column(
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 16.dp),
@@ -680,7 +717,7 @@ private fun LineSyncedPhoneticText(
             textAlign = textAlign,
         )
         if (showTranslation) {
-            line.translation?.let {
+            translation?.let {
                 Text(
                     text = it,
                     style = translationTextStyle,
@@ -690,7 +727,7 @@ private fun LineSyncedPhoneticText(
             }
         }
         if (showPhonetic) {
-            line.phonetic?.let {
+            phonetic?.let {
                 Text(
                     text = it,
                     style = phoneticTextStyle.copy(lineHeight = 1.2.em),

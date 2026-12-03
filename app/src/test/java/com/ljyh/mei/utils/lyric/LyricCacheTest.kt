@@ -8,6 +8,7 @@ import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.toSourceTrack
 import com.ljyh.mei.data.model.qq.u.emptyData
 import com.ljyh.mei.data.model.room.CachedLyric
+import com.ljyh.mei.data.network.Resource
 import com.ljyh.mei.ui.model.LyricData
 import com.ljyh.mei.ui.model.LyricSource
 import com.ljyh.mei.ui.model.LyricSourceData
@@ -21,15 +22,21 @@ import com.ljyh.mei.source.core.BoundSourceFeatures
 import com.ljyh.mei.source.core.ProviderRegistry
 import com.ljyh.mei.source.core.SourceFeatureExecutor
 import com.ljyh.mei.source.core.SourceRouter
+import com.ljyh.mei.source.lyrics.fetchAmlLyric
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import com.ljyh.mei.source.api.SourceLyrics
 import com.ljyh.mei.source.api.TrackRef
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeLine
 import com.mocharealm.accompanist.lyrics.core.model.synced.SyncedLine
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -37,6 +44,35 @@ class LyricCacheTest {
     private val qrc = "[15800,1200]First(15800,600) line(16400,600)"
     private val lrc = "[00:15.80]First line"
     private val translation = "[00:15.80]Translated line"
+
+    @Test
+    fun timedLyricsMirrorFailureFallsBackToTheUpstreamTrack() = runBlocking {
+        val ttml = """<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="00:01.000" end="00:02.000"><span begin="00:01.000" end="00:02.000">Verse</span></p></div></body></tt>"""
+        val emptyTtml = """<tt xmlns="http://www.w3.org/ns/ttml"><body/></tt>"""
+        val invalidTimingTtml = """<tt xmlns="http://www.w3.org/ns/ttml"><body><p begin="invalid" end="invalid">Verse</p></body></tt>"""
+        for ((mirrorCode, mirrorBody) in listOf(500 to "", 200 to emptyTtml, 200 to invalidTimingTtml)) {
+            val requests = mutableListOf<String>()
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                requests += request.url.toString()
+                val mirror = request.url.host == "amlldb.bikonoo.com"
+                Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                    .code(if (mirror) mirrorCode else 200)
+                    .message("Test response")
+                    .body((if (mirror) mirrorBody else ttml).toResponseBody())
+                    .build()
+            }.build()
+
+            assertEquals("Mirror response $mirrorCode: $mirrorBody", Resource.Success(ttml), fetchAmlLyric("42", client))
+            assertEquals(
+                listOf(
+                    "https://amlldb.bikonoo.com/ncm-lyrics/42.ttml",
+                    "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/ncm-lyrics/42.ttml",
+                ),
+                requests,
+            )
+        }
+    }
 
     @Test
     fun sourceWordTimingAndRomanizationSurviveSelectionAndCache() {

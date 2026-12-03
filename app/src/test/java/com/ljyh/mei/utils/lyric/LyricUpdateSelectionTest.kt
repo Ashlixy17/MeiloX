@@ -31,10 +31,11 @@ class LyricUpdateSelectionTest {
         val end = karaokeLiftOffset(1f)
 
         assertEquals(0f, start, 0f)
-        assertTrue(start > early && early > rising && rising > middle && middle > tail && tail > end)
+        assertTrue(start > early && early > rising && rising > middle && middle > tail)
         assertTrue(start - early < early - rising)
-        assertTrue(middle - karaokeLiftOffset(0.6f) > tail - end)
-        assertEquals(end, karaokeLiftOffset(0.999f), 0.001f)
+        assertTrue(middle - karaokeLiftOffset(0.6f) > kotlin.math.abs(tail - end))
+        assertEquals(-4f, end, 0f)
+        assertEquals(end, karaokeLiftOffset(0.999f), 0.003f)
         assertEquals(end, karaokeLiftOffset(1.5f), 0f)
         assertEquals(start, karaokeLiftOffset(-0.5f), 0f)
     }
@@ -347,13 +348,13 @@ class LyricUpdateSelectionTest {
         val window = requireNotNull(karaokeRenderTimeWindow(line))
 
         assertEquals(984, window.first)
-        assertEquals(1_716, window.last)
+        assertEquals(3_410, window.last)
         assertFalse(window.canChangeAt(window.first - 1))
         assertTrue(window.canChangeAt(window.first))
         assertTrue(window.canChangeAt(window.last - 1))
         assertFalse(window.canChangeAt(window.last))
         // Re-entering after a forward or backward seek must immediately return raw time.
-        for (time in listOf(5_000, 1_400, 1_000, 0, 1_699, 1_700, 1_701, 1_050)) {
+        for (time in listOf(5_000, 1_400, 1_000, 0, 3_343, 3_344, 3_345, 1_050)) {
             val sampled = window.sample(time)
             assertEquals(time.coerceIn(window.first, window.last), sampled)
             assertEquals(line.syllables.single().progress(time), line.syllables.single().progress(sampled), 0f)
@@ -379,7 +380,7 @@ class LyricUpdateSelectionTest {
         val window = requireNotNull(karaokeRenderTimeWindow(original))
 
         assertEquals(-416, window.first)
-        assertEquals(4_616, window.last)
+        assertEquals(6_360, window.last)
         val times = listOf(-5_000, 10_000) + listOf(early, late).flatMap {
             listOf(it.start - 601, it.start - 600, it.start - 599, it.end + 599, it.end + 600, it.end + 601)
         }
@@ -403,7 +404,7 @@ class LyricUpdateSelectionTest {
         ))
         val window = requireNotNull(karaokeRenderTimeWindow(shifted))
         assertEquals(-516, window.first)
-        assertEquals(1_016, window.last)
+        assertEquals(3_360, window.last)
         assertEquals(window.first, window.sample(-10_000))
         assertEquals(window.last, window.sample(10_000))
         assertEquals(Int.MIN_VALUE, window.sample(Int.MIN_VALUE))

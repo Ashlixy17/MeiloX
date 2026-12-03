@@ -21,6 +21,7 @@ import com.ljyh.mei.source.core.SourceRouter
 import com.ljyh.mei.source.core.TrackMatcher
 import com.ljyh.mei.source.script.ScriptMusicProvider
 import com.ljyh.mei.source.shared.whileCurrent
+import com.ljyh.mei.utils.lyric.TTMLParser
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -31,9 +32,13 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+
+private const val MaxLyricResponseBytes = 1_048_576L
+private const val AmlMirrorTimeoutMillis = 3_000L
 
 /** Public lyrics are available across sources. Private lyrics belong to the active NetEase account. */
 @Singleton
@@ -119,32 +124,49 @@ class LyricRepository @Inject constructor(
         }
     }
 
-    suspend fun getAMLLyric(id: String): Resource<String> {
-        if (!positiveLyricId(id)) return Resource.Error("No lyric identity")
-        return when (val response = request(Request.Builder().url("https://amlldb.bikonoo.com/ncm-lyrics/$id.ttml").build())) {
-            is Resource.Success -> if (response.data.isNotBlank() && response.data != "歌词不存在") response else Resource.Error("Lyrics unavailable")
-            else -> response
+    suspend fun getAMLLyric(id: String): Resource<String> = fetchAmlLyric(id, client)
+
+    private suspend fun request(request: Request): Resource<String> = requestLyricText(client, request)
+}
+
+internal suspend fun fetchAmlLyric(id: String, client: OkHttpClient): Resource<String> {
+    if (!positiveLyricId(id)) return Resource.Error("No lyric identity")
+    suspend fun fetch(url: String): Resource<String> {
+        val response = requestLyricText(client, Request.Builder().url(url).build())
+        if (response !is Resource.Success) return response
+        return withContext(Dispatchers.Default) {
+            val parser = TTMLParser()
+            val valid = parser.canParse(response.data) && runCatching {
+                parser.parse(response.data).lines.any { it.end > it.start }
+            }.getOrDefault(false)
+            if (valid) response else Resource.Error("Invalid TTML lyric response")
         }
     }
 
-    private suspend fun request(request: Request): Resource<String> = withContext(Dispatchers.IO) {
+    // Leave time for the upstream request on the preloader's shorter deadline.
+    val mirror = withTimeoutOrNull(AmlMirrorTimeoutMillis) {
+        fetch("https://amlldb.bikonoo.com/ncm-lyrics/$id.ttml")
+    }
+    return if (mirror is Resource.Success) mirror
+    else fetch("https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/ncm-lyrics/$id.ttml")
+}
+
+private suspend fun requestLyricText(client: OkHttpClient, request: Request): Resource<String> =
+    withContext(Dispatchers.IO) {
         try {
             readDownloadResponse(client, request) { response ->
                 val body = response.body
                 if (!response.isSuccessful || body == null) Resource.Error("Lyrics unavailable")
                 else {
                     val source = body.source()
-                    source.request(MAX_RESPONSE_BYTES + 1L)
-                    if (source.buffer.size > MAX_RESPONSE_BYTES) Resource.Error("Invalid lyric response")
+                    source.request(MaxLyricResponseBytes + 1L)
+                    if (source.buffer.size > MaxLyricResponseBytes) Resource.Error("Invalid lyric response")
                     else Resource.Success(source.readUtf8())
                 }
             }
         } catch (cancelled: CancellationException) { throw cancelled
         } catch (_: Exception) { Resource.Error("Lyric request failed") }
     }
-
-    private companion object { const val MAX_RESPONSE_BYTES = 1_048_576L }
-}
 
 internal fun positiveLyricId(id: String): Boolean = id.toLongOrNull()?.let { it > 0 } == true
 internal fun nativeLyricIdentity(metadata: MediaMetadata): String? = metadata.trackRef

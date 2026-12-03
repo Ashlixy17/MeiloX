@@ -8,6 +8,8 @@ import android.graphics.Paint
 import android.graphics.RenderNode
 import android.graphics.RuntimeXfermode
 import android.graphics.Typeface
+import android.graphics.fonts.Font
+import android.graphics.text.TextRunShaper
 import android.hardware.HardwareBuffer
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +42,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -135,14 +139,12 @@ import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeAlignment
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeLine
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeSyllable
 import com.mocharealm.accompanist.lyrics.core.model.synced.SyncedLine
-import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.calculateBalancedLines
-import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.calculateRowRenderData
-import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.calculateStaticLineLayout
-import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.measureSyllablesAndDetermineAnimation
+import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.SyncedLineText
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -225,9 +227,10 @@ class PlayerLyricsRenderingTest {
                 measuredTop = mainLyricAnchorOffset(line, false, style, false,
                     with(density) { 180.dp.roundToPx() }, measurer, density, anchorFraction = 0f)
                 Box(Modifier.width(180.dp).testTag("CenteredLyricRow")) {
-                    com.mocharealm.accompanist.lyrics.ui.composable.lyrics.SyncedLineText(
+                    SyncedLineText(
                         line = line, isLineRtl = false, textStyle = style.copy(lineHeight = 1.2.em),
                         textColor = Color.White,
+                        translationTextStyle = LocalTextStyle.current,
                     )
                 }
             }
@@ -410,7 +413,7 @@ class PlayerLyricsRenderingTest {
     @Test
     fun syncedLyricsRenderAndSeekToTheirStart() {
         val line = SyncedLine(
-            content = "A simple lyric line",
+            content = "３つのリズム合わさって",
             translation = "Keep singing",
             start = 2_000,
             end = 5_000,
@@ -418,7 +421,7 @@ class PlayerLyricsRenderingTest {
 
         showLyrics(line)
 
-        compose.onNodeWithText("A simple lyric line").assertIsDisplayed().performClick()
+        compose.onNodeWithText("3つのリズム合わさって").assertIsDisplayed().performClick()
         compose.onNodeWithText("Keep singing").assertIsDisplayed()
         compose.runOnIdle {
             assertSame(line, clickedLine.get())
@@ -443,7 +446,7 @@ class PlayerLyricsRenderingTest {
                         onLineClicked = {},
                         onLinePressed = {},
                         isManualScrolling = false,
-                        isBrowsing = browsing.value,
+                        isBrowsing = { browsing.value },
                         blendMode = BlendMode.SrcOver,
                         textColor = Color.Red,
                         useBlurEffect = false,
@@ -484,12 +487,177 @@ class PlayerLyricsRenderingTest {
     }
 
     @Test
+    fun playbackScrollStaggersTheVerticalTravelOfFollowingRows() {
+        val lyrics = SyncedLyrics(lines = List(9) { index ->
+            SyncedLine("Lyric row $index", null, index * 1_000, (index + 1) * 1_000)
+        })
+        val position = mutableStateOf(500)
+        val rowStagger = mutableStateOf<LyricRowStagger?>(null)
+        lateinit var listState: LazyListState
+        lateinit var scrollToRow: (Int) -> Unit
+        compose.setContent {
+            MaterialTheme {
+                val scope = rememberCoroutineScope()
+                listState = rememberLazyListState()
+                scrollToRow = { index ->
+                    rowStagger.value = lyricRowStagger(listState.layoutInfo, 0, index, 0, lyrics.lines.size)
+                    scope.launch { listState.scrollToItem(index) }
+                }
+                Box(Modifier.width(300.dp).height(360.dp)) {
+                    PlayerLyricsView(
+                        listState = listState,
+                        lyrics = lyrics,
+                        currentPosition = { position.value },
+                        onLineClicked = {},
+                        onLinePressed = {},
+                        isManualScrolling = false,
+                        normalLineTextStyle = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold),
+                        useBlurEffect = false,
+                        offset = 0.dp,
+                        keepAliveZone = 0.dp,
+                        rowStagger = { rowStagger.value },
+                        topFadeHeight = 0.dp,
+                        bottomFadeHeight = 0.dp,
+                    )
+                }
+            }
+        }
+        fun rowBottom(index: Int): Float =
+            compose.onNodeWithText("Lyric row $index", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot().bottom.value
+
+        val near = 1
+        val far = 4
+        val nearStart = rowBottom(near)
+        val farStart = rowBottom(far)
+        val rowSpacing = rowBottom(3) - rowBottom(2)
+        assertTrue(rowSpacing > 20f)
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle {
+                position.value = 1_500
+                scrollToRow(1)
+            }
+            compose.mainClock.advanceTimeByFrame()
+            compose.runOnIdle { assertEquals(1, listState.firstVisibleItemIndex) }
+            assertEquals("The nearer row keeps its opening position", nearStart, rowBottom(near), 1.5f)
+            assertEquals("The farther row keeps its opening position", farStart, rowBottom(far), 1.5f)
+
+            compose.mainClock.advanceTimeBy(96)
+            val nearTravel = nearStart - rowBottom(near)
+            val farTravel = farStart - rowBottom(far)
+            assertTrue("The nearer row should be moving up: $nearTravel dp", nearTravel > 2f)
+            assertTrue(
+                "The farther row should trail: near=$nearTravel dp, far=$farTravel dp",
+                farTravel >= -1f && nearTravel - farTravel > 1f,
+            )
+
+            compose.mainClock.advanceTimeBy(2_000)
+            assertEquals(rowSpacing, nearStart - rowBottom(near), 1f)
+            assertEquals(rowSpacing, farStart - rowBottom(far), 1f)
+
+            val nearReverseStart = rowBottom(near)
+            val farReverseStart = rowBottom(far)
+            compose.runOnIdle {
+                position.value = 500
+                scrollToRow(0)
+            }
+            compose.mainClock.advanceTimeBy(160)
+            val nearReverseTravel = rowBottom(near) - nearReverseStart
+            val farReverseTravel = rowBottom(far) - farReverseStart
+            assertTrue(
+                "A backward seek moves lower rows first: upper=$nearReverseTravel dp, lower=$farReverseTravel dp",
+                farReverseTravel - nearReverseTravel > 1f,
+            )
+            compose.mainClock.advanceTimeBy(2_000)
+            assertEquals(nearStart, rowBottom(near), 1f)
+            assertEquals(farStart, rowBottom(far), 1f)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun rapidKaraokeLinesDoNotRestartTheFarRowsStaggerDelay() {
+        val lyrics = SyncedLyrics(lines = List(10) { index ->
+            val start = index * 100
+            KaraokeLine.MainKaraokeLine(
+                syllables = listOf(KaraokeSyllable("Sing", start, start + 100)),
+                translation = "Karaoke row $index",
+                alignment = KaraokeAlignment.Start,
+                start = start,
+                end = start + 100,
+            )
+        })
+        val position = mutableStateOf(1)
+        val rowStagger = mutableStateOf<LyricRowStagger?>(null)
+        lateinit var followRow: (Int) -> Unit
+        compose.setContent {
+            MaterialTheme {
+                val scope = rememberCoroutineScope()
+                val listState = rememberLazyListState()
+                followRow = { index ->
+                    val line = lyrics.lines[index]
+                    val gap = line.start.toLong() - lyrics.lines[index - 1].end
+                    rowStagger.value = lyricRowStagger(
+                        listState.layoutInfo, 0, index, 0, lyrics.lines.size, timedWordGapMillis = gap,
+                    )
+                    position.value = line.start + 1
+                    scope.launch { listState.scrollToItem(index) }
+                }
+                Box(Modifier.width(300.dp).height(420.dp)) {
+                    PlayerLyricsView(
+                        listState = listState,
+                        lyrics = lyrics,
+                        currentPosition = { position.value },
+                        onLineClicked = {},
+                        onLinePressed = {},
+                        isManualScrolling = false,
+                        normalLineTextStyle = TextStyle(fontSize = 18.sp),
+                        translationLineTextStyle = TextStyle(fontSize = 12.sp),
+                        useBlurEffect = false,
+                        offset = 0.dp,
+                        keepAliveZone = 48.dp,
+                        rowStagger = { rowStagger.value },
+                        topFadeHeight = 0.dp,
+                        bottomFadeHeight = 0.dp,
+                        precomputeLineLayouts = false,
+                    )
+                }
+            }
+        }
+        fun rowBottom(index: Int): Float =
+            compose.onNodeWithText("Karaoke row $index", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot().bottom.value
+
+        val downstream = 6
+        val original = rowBottom(downstream)
+        val oneRow = original - rowBottom(downstream - 1)
+        assertTrue(oneRow > 20f)
+        compose.mainClock.autoAdvance = false
+        try {
+            for (index in 1..3) {
+                compose.runOnIdle { followRow(index) }
+                compose.mainClock.advanceTimeBy(if (index == 3) 128 else 96)
+            }
+            // The original 250 ms delay has elapsed, while the latest request's 150 ms has not.
+            assertTrue("The downstream row should start during rapid retargeting", original - rowBottom(downstream) > 3f)
+
+            compose.mainClock.advanceTimeBy(2_000)
+            assertEquals(3 * oneRow, original - rowBottom(downstream), 1.5f)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
     fun lineSyncedRomanizationKeepsLongLyricsWrappedAndSeekable() {
-        val primary = "手のひら零れ落ちていくその花の色"
+        val primary = "3つのリズム合わさって、その花の色"
+        val sourcePrimary = "３" + primary.drop(1)
         val translation = "The colors spill from my hands"
         val phonetic = "te no hi ra ko bo re o chi te i ku so no ha na no i ro"
         val lyrics = attachPhonetics(
-            LRCParser.parse("[00:05.97]$primary\n[00:12.00]Next line", "[00:05.97]$translation"),
+            LRCParser.parse("[00:05.97]$sourcePrimary\n[00:12.00]Next line", "[00:05.97]$translation"),
             "[00:05.97]$phonetic",
         )
         val line = lyrics.lines.first()
@@ -849,8 +1017,8 @@ class PlayerLyricsRenderingTest {
             start = -500, end = 1_000,
         )
         val cases = listOf(
-            Triple("short syllable and 700ms tail", short,
-                listOf(-1_000, 1_000, 1_699, 1_700, 1_701, 5_000, 1_400, 0)),
+            Triple("short syllable and spring settling", short,
+                listOf(-1_000, 1_000, 1_700, 3_343, 3_344, 3_345, 3_411, 5_000, 1_400, 0)),
             Triple("word animation and backward seek", word,
                 listOf(0, 3_000, 4_500, 10_000, 4_000)),
             Triple("nested vocal visibility boundaries", vocals,
@@ -956,6 +1124,162 @@ class PlayerLyricsRenderingTest {
     }
 
     @Test
+    fun inlinePhoneticsStayOnOneBaselineWhileLyricsLiftAndScale() {
+        val width = 360
+        val height = 96
+        val density = Density(1f)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val measurer = TextMeasurer(createFontFamilyResolver(context), density, LayoutDirection.Ltr)
+        val primaryStyle = TextStyle(fontSize = 36.sp, fontWeight = FontWeight.Bold)
+        val phoneticStyle = TextStyle(fontSize = 16.sp)
+        val line = KaraokeLine.MainKaraokeLine(
+            syllables = listOf(
+                KaraokeSyllable("MMMMMM ", 1_000, 4_000, phonetic = "li"),
+                KaraokeSyllable("again", 4_000, 7_000, phonetic = "li"),
+            ),
+            translation = null,
+            alignment = KaraokeAlignment.Start,
+            start = 1_000,
+            end = 7_000,
+        )
+        val row = preparePlayerKaraokeLine(
+            line = line,
+            textMeasurer = measurer,
+            normalLineTextStyle = primaryStyle,
+            accompanimentLineTextStyle = primaryStyle,
+            phoneticTextStyle = phoneticStyle,
+            translationTextStyle = phoneticStyle,
+            widthPx = width.toFloat(),
+            density = density.density,
+            showPhonetic = true,
+        ).rows.single()
+        val groups = row.runs.flatMap { it.groups }
+        assertTrue(groups.first().effects.scale)
+        val captions = groups.flatMap { it.units }.filter { it.phonetic != null }
+        assertEquals(2, captions.size)
+
+        fun render(showPhonetic: Boolean): IntArray {
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = AndroidCanvas(bitmap).apply { translate(0f, 12f) }
+                CanvasDrawScope().draw(density, LayoutDirection.Ltr, Canvas(canvas), Size(width.toFloat(), height.toFloat())) {
+                    drawLyricsLine(
+                        rows = listOf(row),
+                        currentTimeMs = 2_800,
+                        color = Color.White,
+                        showPhonetic = showPhonetic,
+                        glowEnabled = false,
+                    )
+                }
+                return IntArray(width * height).also {
+                    bitmap.getPixels(it, 0, width, 0, 0, width, height)
+                }
+            } finally {
+                bitmap.recycle()
+            }
+        }
+
+        val withCaptions = render(true)
+        val withoutCaptions = render(false)
+        val occupiedRows = captions.map { caption ->
+            val left = (caption.position.x + caption.phoneticPosition.x).toInt()
+            val right = left + requireNotNull(caption.phonetic).size.width
+            val columns = (left - 4).coerceAtLeast(0) until (right + 4).coerceAtMost(width)
+            (0 until height).filter { y ->
+                columns.any { x -> withCaptions[y * width + x] != withoutCaptions[y * width + x] }
+            }
+        }
+        val (lifting, upcoming) = occupiedRows
+        assertTrue("Both inline captions must have visible glyphs", lifting.size > 4 && upcoming.size > 4)
+        assertEquals(upcoming.first().toFloat(), lifting.first().toFloat(), 1f)
+        assertEquals(upcoming.last().toFloat(), lifting.last().toFloat(), 1f)
+    }
+
+    @Test
+    fun fullWidthTimedLyricDigitUsesSfProAtItsOriginalTime() {
+        val density = Density(1f)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val resolver = createFontFamilyResolver(context)
+        val style = TextStyle(fontFamily = AppFontFamily, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+        val originalDigit = KaraokeSyllable("３", 67_910, 68_400)
+        val japanese = KaraokeSyllable("つのリズム合わさって", 68_400, 69_750)
+        val line = KaraokeLine.MainKaraokeLine(
+            syllables = listOf(originalDigit, japanese),
+            translation = null,
+            alignment = KaraokeAlignment.Start,
+            start = originalDigit.start,
+            end = japanese.end,
+        )
+        val prepared = preparePlayerKaraokeLine(
+            line,
+            TextMeasurer(resolver, density, LayoutDirection.Ltr),
+            style, style, style, style,
+            widthPx = 600f,
+            density = density.density,
+            showPhonetic = false,
+        )
+        val digit = prepared.source.syllables.first()
+        assertEquals(originalDigit.copy(content = "3"), digit)
+        assertSame(japanese, prepared.source.syllables.last())
+        val text = digit.content + japanese.content
+        val paint = Paint().apply {
+            textSize = 34f
+            typeface = resolver.resolve(AppFontFamily, FontWeight.Bold).value as Typeface
+        }
+        val shaped = TextRunShaper.shapeTextRun(text, 0, 1, 0, text.length, 0f, 0f, false, paint)
+        val bundledFont = Font.Builder(context.resources, R.font.sf_pro).build()
+        assertEquals(bundledFont.buffer, shaped.getFont(0).buffer)
+    }
+
+    @Test
+    fun trailingSilenceDoesNotIndentTheEndRoleLyricsOrTheirBackingVocals() {
+        val density = Density(1f)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val measurer = TextMeasurer(createFontFamilyResolver(context), density, LayoutDirection.Ltr)
+        val style = TextStyle(fontSize = 24.sp)
+        val words = listOf(KaraokeSyllable("Sing", 1_000, 2_000))
+        val silence = KaraokeSyllable("    ", 2_000, 2_300)
+        val backing = KaraokeLine.AccompanimentKaraokeLine(
+            syllables = words,
+            translation = null,
+            alignment = KaraokeAlignment.End,
+            start = 1_000,
+            end = 2_300,
+        )
+        val line = KaraokeLine.MainKaraokeLine(
+            syllables = words,
+            translation = null,
+            alignment = KaraokeAlignment.End,
+            start = 1_000,
+            end = 2_300,
+            accompanimentLines = listOf(backing),
+        )
+        fun prepare(lyric: KaraokeLine) = preparePlayerKaraokeLine(
+            line = lyric,
+            textMeasurer = measurer,
+            normalLineTextStyle = style,
+            accompanimentLineTextStyle = style,
+            phoneticTextStyle = style,
+            translationTextStyle = style,
+            widthPx = 260f,
+            density = density.density,
+            showPhonetic = false,
+        )
+
+        val bare = prepare(line)
+        val padded = prepare(line.copy(
+            syllables = words + silence,
+            accompanimentLines = listOf(backing.copy(syllables = words + silence)),
+        ))
+        assertTrue(padded.rightAligned)
+        assertEquals(bare.rows.single().width, padded.rows.single().width, 0f)
+        assertEquals(2_000, padded.rows.single().sweepEnd)
+        assertEquals(2_300, padded.source.end)
+        assertEquals(bare.after.single().rows.single().width, padded.after.single().rows.single().width, 0f)
+        assertEquals(2_300, padded.after.single().source.end)
+    }
+
+    @Test
     @SdkSuppress(minSdkVersion = 36)
     fun overlappingOrdinaryKaraokeGlyphsRespectTheHdrBlendCeiling() {
         val width = 320
@@ -964,23 +1288,28 @@ class PlayerLyricsRenderingTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val measurer = TextMeasurer(createFontFamilyResolver(context), density, LayoutDirection.Ltr)
         val style = TextStyle(fontSize = 44.sp, fontWeight = FontWeight.Bold)
-        val layouts = measureSyllablesAndDetermineAnimation(
+        val line = KaraokeLine.MainKaraokeLine(
             syllables = listOf(KaraokeSyllable("MMMMMM", 1_000, 3_000)),
+            translation = null,
+            alignment = KaraokeAlignment.Start,
+            start = 1_000,
+            end = 3_000,
+        )
+        val rows = preparePlayerKaraokeLine(
+            line = line,
             textMeasurer = measurer,
-            style = style,
-            phoneticStyle = style,
-            isAccompanimentLine = false,
-            spaceWidth = measurer.measure(" ", style).size.width.toFloat(),
-        )
-        val wrapped = calculateBalancedLines(layouts, width.toFloat(), measurer, style)
-        val rows = calculateRowRenderData(
-            lineLayouts = calculateStaticLineLayout(
-                wrapped, false, width.toFloat(), measurer.measure("M", style).size.height.toFloat(), 0f, false,
-            ),
-            showPhonetic = false,
+            normalLineTextStyle = style,
+            accompanimentLineTextStyle = style,
+            phoneticTextStyle = style,
+            translationTextStyle = style,
+            widthPx = width.toFloat(),
             density = density.density,
+            showPhonetic = false,
+        ).rows
+        assertTrue(
+            "Exercise the sustained-glyph drawing path",
+            rows.single().runs.any { run -> run.groups.any { it.effects.scale && it.units.size > 1 } },
         )
-        assertNotNull("Exercise the sustained-glyph drawing path", rows.single().rowLayouts.single().wordAnimInfo)
 
         data class Frame(val background: Float, val glyphCopies: Int, val cap: Boolean)
         val sdrBackground = 0.15f
@@ -1030,10 +1359,9 @@ class PlayerLyricsRenderingTest {
                         canvas.saveLayer(0f, 0f, width.toFloat(), rowHeight.toFloat(), glyphPaint)
                         drawScope.draw(density, LayoutDirection.Ltr, Canvas(canvas), Size(width.toFloat(), rowHeight.toFloat())) {
                             drawLyricsLine(
-                                rowRenderData = rows,
+                                rows = rows,
                                 currentTimeMs = 2_000,
                                 color = Color.White,
-                                isRtl = false,
                                 showPhonetic = false,
                                 glowEnabled = false,
                             )

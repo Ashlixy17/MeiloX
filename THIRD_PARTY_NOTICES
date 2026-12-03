@@ -52,10 +52,10 @@ https://github.com/Andrea-lyz/ColorOS-Live-Lyrics-Bridge/blob/main/docs/PLAYER_I
 
 Accompanist Lyrics UI
 ---------------------
-`PlayerLyricsView.kt` adapts the top-level `KaraokeLyricsView` from
-`com.mocharealm.accompanist:lyrics-ui:1.0.19` for player-managed scrolling.
-`PlayerKaraokeLineText.kt` adapts its `KaraokeLineText` renderer for eased glyph
-motion using the library's layout helpers.
+`PlayerLyricsView.kt` adapts `KaraokeLyricsView` for player-managed scrolling.
+`PlayerKaraokeLineText.kt` uses the prepared script profiles from
+`com.mocharealm.accompanist:lyrics-ui:2.0.0` and adapts its karaoke row renderer
+for MeiloX's media-time motion and shared SDR and HDR glyph geometry.
 Copyright 2025 6xingyv. Licensed under the Apache License, Version 2.0:
 https://github.com/6xingyv/accompanist-lyrics-ui
 License: https://www.apache.org/licenses/LICENSE-2.0

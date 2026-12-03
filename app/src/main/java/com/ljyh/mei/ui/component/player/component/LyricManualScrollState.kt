@@ -7,12 +7,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 
+private const val LyricFollowDelayMillis = 3_000L
+
 internal class LyricManualScrollState {
     var isBrowsing by mutableStateOf(false)
         private set
     var isDragging by mutableStateOf(false)
         private set
     var returnToPlaybackPending = false
+        private set
+    var lineSelectionPending = false
         private set
     private val followRequest = MutableStateFlow<Any?>(null)
 
@@ -25,6 +29,7 @@ internal class LyricManualScrollState {
     fun onUserScroll() {
         isBrowsing = true
         returnToPlaybackPending = true
+        lineSelectionPending = false
         if (!isDragging) followRequest.value = Any()
     }
 
@@ -34,12 +39,10 @@ internal class LyricManualScrollState {
         onUserScroll()
     }
 
-    suspend fun followAfterManualScroll(waitForScrollToSettle: suspend () -> Unit) {
+    suspend fun followAfterManualScroll() {
         followRequest.collectLatest { request ->
             if (request == null) return@collectLatest
-            delay(5_000)
-            // The grace period runs during the fling. Wait only for motion left at expiry.
-            waitForScrollToSettle()
+            delay(LyricFollowDelayMillis)
             if (!isDragging && followRequest.value === request) {
                 isBrowsing = false
                 followRequest.value = null
@@ -51,6 +54,7 @@ internal class LyricManualScrollState {
         followRequest.value = null
         isBrowsing = false
         returnToPlaybackPending = true
+        lineSelectionPending = true
     }
 
     fun onHidden() {
@@ -58,10 +62,14 @@ internal class LyricManualScrollState {
         isBrowsing = false
         isDragging = false
         returnToPlaybackPending = true
+        lineSelectionPending = false
     }
 
     fun onPlaybackPositioned() {
         // A new drag may start while the previous scroll's child coroutine finishes.
-        if (!isBrowsing) returnToPlaybackPending = false
+        if (!isBrowsing) {
+            returnToPlaybackPending = false
+            lineSelectionPending = false
+        }
     }
 }

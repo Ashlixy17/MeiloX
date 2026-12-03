@@ -24,9 +24,9 @@ lifecycleRuntimeKtx = "2.11.0"
 activityCompose = "1.13.0"
 composeBom = "2026.09.00"
 loggingInterceptor = "5.5.0"
-# lyrics-ui 1.0.19 calls the 0.4.5 KaraokeSyllable ABI; 0.5.0 is incompatible.
-lyricsCoreVersion = { strictly = "0.4.5" }
-lyricsUiVersion = "1.0.19"
+# lyrics-ui 2.0.0 uses the lyrics-core 0.5.1 model ABI.
+lyricsCoreVersion = { strictly = "0.5.1" }
+lyricsUiVersion = "2.0.0"
 material3Android = "1.4.0"
 activityKtx = "1.13.0"
 materialKolor = "5.0.1"
