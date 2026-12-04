@@ -21,11 +21,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -152,107 +154,111 @@ fun PlayerProgressSlider(
     }
 
     Column(modifier = modifier) {
-        // 自定义 Slider
-        // 我们利用 Material3 Slider 的逻辑，但是完全重写 Track 和 Thumb
-        Slider(
-            value = sliderPosition,
-            onValueChange = {
-                rawDragPosition = it
-            },
-            onValueChangeFinished = {
-                if (rail.canCommitSeek()) {
-                    onPositionChange(rawDragPosition.roundToLong())
-                }
-            },
-            valueRange = valueRange,
-            interactionSource = interactionSource,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(24.dp), // 增加一点高度给波浪
-            enabled = rail.seekEnabled,
+        // Restart slider gestures when the seek session or track range changes.
+        key(rail.seekSession, valueRange) {
+            val sliderState = remember {
+                SliderState(value = sliderPosition, trackRange = valueRange)
+            }
+            sliderState.value = sliderPosition
+            Slider(
+                state = sliderState,
+                onValueChange = {
+                    rawDragPosition = it
+                },
+                onValueChangeFinished = {
+                    if (rail.canCommitSeek()) {
+                        onPositionChange(rawDragPosition.roundToLong())
+                    }
+                },
+                interactionSource = interactionSource,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp), // 增加一点高度给波浪
+                enabled = rail.seekEnabled,
 
-            // 隐藏原本的 Thumb (圆球)，我们自己画在 Track 里，或者不需要 Thumb
-            thumb = {
-                // 如果你想要一个光标，可以在这里画。
-                // 安卓原生波浪条通常末端是一条竖线。
-                // 这里我们做一个透明的占位，把绘制逻辑统一放到 track 里
-                Spacer(Modifier.size(if (edgeToEdgeTrack) 0.dp else 1.dp))
-            },
+                // 隐藏原本的 Thumb (圆球)，我们自己画在 Track 里，或者不需要 Thumb
+                thumb = {
+                    // 如果你想要一个光标，可以在这里画。
+                    // 安卓原生波浪条通常末端是一条竖线。
+                    // 这里我们做一个透明的占位，把绘制逻辑统一放到 track 里
+                    Spacer(Modifier.size(if (edgeToEdgeTrack) 0.dp else 1.dp))
+                },
 
-            // 自定义轨道绘制
-            track = { sliderState ->
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(24.dp) // 确保有足够空间画波峰波谷
-                        .onGloballyPositioned {
-                            trackCenterInRoot = it.localToRoot(Offset(0f, it.size.height / 2f)).y
-                        }
-                ) {
-                    val width = size.width
-                    val height = size.height
-                    val centerY = height / 2
+                // 自定义轨道绘制
+                track = {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(24.dp) // 确保有足够空间画波峰波谷
+                            .onGloballyPositioned {
+                                trackCenterInRoot = it.localToRoot(Offset(0f, it.size.height / 2f)).y
+                            }
+                    ) {
+                        val width = size.width
+                        val height = size.height
+                        val centerY = height / 2
 
-                    // 1. 绘制未播放部分 (Inactive) - 直线
-                    // 颜色：白色半透明 (适配所有背景)
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.3f),
-                        start = Offset(0f, centerY),
-                        end = Offset(width, centerY),
-                        strokeWidth = 2.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
+                        // 1. 绘制未播放部分 (Inactive) - 直线
+                        // 颜色：白色半透明 (适配所有背景)
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.3f),
+                            start = Offset(0f, centerY),
+                            end = Offset(width, centerY),
+                            strokeWidth = 2.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
 
-                    // 2. 绘制已播放部分 (Active) - 波浪线
-                    if (progressFraction > 0) {
-                        val activeWidth = width * progressFraction
+                        // 2. 绘制已播放部分 (Active) - 波浪线
+                        if (progressFraction > 0) {
+                            val activeWidth = width * progressFraction
 
-                        // 构建正弦波路径
-                        val path = Path()
-                        path.moveTo(0f, centerY)
+                            // 构建正弦波路径
+                            val path = Path()
+                            path.moveTo(0f, centerY)
 
-                        // 采样精度：每隔多少像素计算一次正弦值
-                        val step = 5f
-                        var x = 0f
+                            // 采样精度：每隔多少像素计算一次正弦值
+                            val step = 5f
+                            var x = 0f
 
-                        // 频率
-                        val frequency = 0.05f
+                            // 频率
+                            val frequency = 0.05f
 
-                        while (x < activeWidth) {
-                            // y = A * sin(ωx - φ) + k
-                            // 减去 phase 是为了让波浪向右移动
-                            val y = centerY + amplitude * sin(x * frequency - phase)
-                            path.lineTo(x, y)
-                            x += step
-                        }
+                            while (x < activeWidth) {
+                                // y = A * sin(ωx - φ) + k
+                                // 减去 phase 是为了让波浪向右移动
+                                val y = centerY + amplitude * sin(x * frequency - phase)
+                                path.lineTo(x, y)
+                                x += step
+                            }
 
-                        // 确保最后一点连上
-                        val finalY = centerY + amplitude * sin(activeWidth * frequency - phase)
-                        path.lineTo(activeWidth, finalY)
+                            // 确保最后一点连上
+                            val finalY = centerY + amplitude * sin(activeWidth * frequency - phase)
+                            path.lineTo(activeWidth, finalY)
 
-                        // 绘制波浪
-                        drawPath(
-                            path = path,
-                            color = Color.White, // 纯白，高亮
-                            style = Stroke(
-                                width = 3.dp.toPx(), // 稍微粗一点
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
+                            // 绘制波浪
+                            drawPath(
+                                path = path,
+                                color = Color.White, // 纯白，高亮
+                                style = Stroke(
+                                    width = 3.dp.toPx(), // 稍微粗一点
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
                             )
-                        )
 
-                        // 3. 绘制末端指示器 (光标)
-                        // 在波浪结束的位置画一个小圆点或竖线
-                        drawCircle(
-                            color = Color.White,
-                            radius = 6.dp.toPx(), // 大小
-                            center = Offset(activeWidth, finalY),
-                            // 加一点阴影让它更明显
-                        )
+                            // 3. 绘制末端指示器 (光标)
+                            // 在波浪结束的位置画一个小圆点或竖线
+                            drawCircle(
+                                color = Color.White,
+                                radius = 6.dp.toPx(), // 大小
+                                center = Offset(activeWidth, finalY),
+                                // 加一点阴影让它更明显
+                            )
+                        }
                     }
                 }
-            }
-        )
+            )
+        }
 
         // 时间文字行
         Row(

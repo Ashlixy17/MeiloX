@@ -106,7 +106,7 @@ android {
             .get()
         minSdk = 31
         targetSdk = 37
-        versionCode = 17
+        versionCode = 18
         versionName = "2.0.0-rc.1"
         buildConfigField("long", "BUILD_NUMBER", "${buildNumber}L")
         buildConfigField("String", "BUILD_COMMIT_SHA", "\"$buildCommitSha\"")
@@ -197,12 +197,12 @@ ksp {
 }
 
 dependencies {
-    val glasmioVersion = providers.gradleProperty("glasmio.version").orElse("0.1.3")
-    implementation("androidx.webkit:webkit:1.14.0")
-    implementation("io.github.dokar3:quickjs-kt:1.0.18")
+    val glasmioVersion = providers.gradleProperty("glasmio.version").orElse("0.1.6")
     implementation("io.github.neoruaa.glasmio:glasmio-scaffold:${glasmioVersion.get()}")
     implementation("io.github.neoruaa.glasmio:glasmio-preference:${glasmioVersion.get()}")
 
+    implementation(libs.androidx.webkit)
+    implementation(libs.quickjs.kt)
     implementation(libs.oboe)
     implementation(libs.androidx.core.ktx)
     implementation(libs.bcprov.jdk18on)
