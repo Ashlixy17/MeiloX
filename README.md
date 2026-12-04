@@ -4,9 +4,9 @@
 
 <img src="./screenshot/logo.png" width="120px" style="border-radius:12px"/>
 
-### 一个基于 Mei 打造的精仿 Apple Music 风格的多音源 Android 音乐客户端
+### 一个精仿 AppleMusic 的多音源 Android 音乐客户端
 
-![Android](https://img.shields.io/badge/Platform-Android-green?logo=android)
+![Android 12 or later](https://img.shields.io/badge/Android-12%2B-3DDC84?logo=android&amp;logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-blue)
 ![License](https://img.shields.io/badge/License-GPLv3-orange)
 ![Status](https://img.shields.io/badge/Development-In%20Progress-yellow)
@@ -19,15 +19,15 @@ Language: **中文** | [English](./README_en-US.md) | [日本語](./README_ja-JP
 
 ## 项目简介
 
-MeiloX 是一个基于 [Mei](https://github.com/ljyh223/Mei) 改造的多音源音乐客户端，默认安装可移除的网易云音源，使用 **Jetpack Compose** 构建，尝试把 iOS 27 的层次感、液态玻璃和沉浸式播放器体验带到 Android 上。
+MeiloX 是一个基于 [Mei](https://github.com/ljyh223/Mei) 打造的多音源音乐客户端，默认安装可移除的网易云音源，使用 **Jetpack Compose** 构建，尝试把 iOS 27 下 AppleMusic 的体验带到 Android 上。
 
-项目重点放在三个方向：
+项目特色：
 
-- 用 iOS 风格的页面结构重新组织音乐内容；
-- 用 Liquid Glass、动态背景和专辑封面让播放过程更有沉浸感；
-- 保留音源的搜索、歌单、歌词和个人资料等使用习惯。
+- 这是你能在安卓上用到的**最** iOS 的应用，没有之一；
+- 这是**首个**支持某特定音源完整移动端协议的三方客户端；
+- 支持拓展各种自定义音源。
 
-> MeiloX 是非官方的个人开源项目，不隶属于网易云音乐或 Apple；项目本身不提供音乐资源，音乐内容及相关版权归其权利人所有。
+> MeiloX 是非官方的个人开源项目，不隶属于各音源公司或 Apple；项目本身不提供音乐资源，音乐内容及相关版权归其权利人所有。
 
 ## 功能概览
 
@@ -39,7 +39,7 @@ MeiloX 是一个基于 [Mei](https://github.com/ljyh223/Mei) 改造的多音源�
 - 逐字歌词与多语言歌词展示；
 - Apple Music 风格全屏播放器、迷你播放器和歌词浮窗；
 - 浅色/深色主题、动态专辑背景和 Liquid Glass 交互效果。
-- 默认安装且可移除的网易云音源、独立 QQ 音乐插件，以及按用户顺序自动切换播放音源。
+- 默认安装且可移除的网易云音源，支持拓展三方音源，以及按用户顺序自动切换播放音源。
 - [插件市场](https://github.com/MeiloX/MeiloX-Source-Registry)、启动版本检查和自动更新，支持开发者提交 PR 上架。
 
 功能仍在持续调整中，实际可用范围会随版本和音乐源接口状态变化。
@@ -146,7 +146,7 @@ Glasmio 的渲染器、导航视口绑定和 MiniPlayer 原生附件动画说明
 
 ## 免责声明
 
-本项目仅用于学习、研究和个人使用。使用本项目访问网易云音乐服务时，请遵守当地法律法规、音乐服务条款及相关版权要求。项目维护者不对第三方服务的可用性、账号状态或音乐内容承担责任。
+本项目仅用于学习、研究和个人使用。使用本项目访问各三方音源提供的服务时，请遵守当地法律法规、音乐服务条款及相关版权要求。项目维护者不对第三方服务的可用性、账号状态或音乐内容承担责任。
 
 如果你发现侵权内容、许可证遗漏或不准确的第三方声明，欢迎通过 [Issues](https://github.com/NEORUAA/MeiloX/issues) 联系维护者。
 

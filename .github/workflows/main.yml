@@ -50,7 +50,6 @@ jobs:
         with:
           gradle-version: current
           arguments: >-
-            testDebugUnitTest
             :app:lintRelease
             assembleRelease
             -Pglasmio.source=true

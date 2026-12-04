@@ -4,9 +4,9 @@
 
 <img src="./screenshot/logo.png" width="120px" style="border-radius:12px"/>
 
-### A multi-source Android music client based on Mei, inspired by the Apple Music design
+### A multi-source Android music client that closely recreates Apple Music
 
-![Android](https://img.shields.io/badge/Platform-Android-green?logo=android)
+![Android 12 or later](https://img.shields.io/badge/Android-12%2B-3DDC84?logo=android&amp;logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-blue)
 ![License](https://img.shields.io/badge/License-GPLv3-orange)
 ![Status](https://img.shields.io/badge/Development-In%20Progress-yellow)
@@ -19,15 +19,15 @@ Language: [中文](./README.md) | **English** | [日本語](./README_ja-JP.md)
 
 ## About
 
-MeiloX is a multi-source music client built on [Mei](https://github.com/ljyh223/Mei). It comes with a removable NetEase Cloud Music source and uses **Jetpack Compose** to bring the layered design, Liquid Glass, and immersive player experience of iOS 27 to Android.
+MeiloX is a multi-source music client built on [Mei](https://github.com/ljyh223/Mei). It comes with a removable NetEase Cloud Music source and uses **Jetpack Compose** to bring the Apple Music experience on iOS 27 to Android.
 
-The project focuses on three goals:
+Highlights
 
-- Organizing music content in an iOS-style interface;
-- Creating an immersive listening experience with Liquid Glass, dynamic backgrounds, and album artwork;
-- Preserving familiar music source features such as search, playlists, lyrics, and profiles.
+- The **most** iOS-like app you can use on Android, period.
+- The **first** third-party client to fully support a particular music source’s mobile protocol.
+- Support for a range of custom music sources.
 
-> MeiloX is an unofficial personal open-source project and is not affiliated with NetEase Cloud Music or Apple. The project does not provide music content; music and its associated copyrights belong to their respective owners.
+> MeiloX is an unofficial personal open-source project and is not affiliated with Apple or any of the music service providers. The project does not provide music content. Music and its associated copyrights belong to their respective owners.
 
 ## Features
 
@@ -39,7 +39,7 @@ The project focuses on three goals:
 - Word-by-word and multilingual lyrics;
 - Apple Music-style full-screen player, mini player, and floating lyrics;
 - Light and dark themes, dynamic album backgrounds, and Liquid Glass effects;
-- A preinstalled, removable NetEase Cloud Music source, a separate QQ Music plugin, and automatic playback source fallback in user-defined order;
+- A preinstalled, removable NetEase Cloud Music source, support for adding third-party sources, and automatic playback source fallback in user-defined order;
 - A [plugin marketplace](https://github.com/MeiloX/MeiloX-Source-Registry), version checks on launch, and automatic updates, with plugin submissions accepted via pull requests.
 
 Features are still evolving, and availability may change with app versions and music source APIs.
@@ -145,7 +145,7 @@ See the [Glasmio integration guide](docs/glasmio-integration.md) for its rendere
 
 ## Disclaimer
 
-This project is intended for learning, research, and personal use only. When using it to access NetEase Cloud Music, comply with local laws, the music service's terms, and applicable copyright requirements. The maintainers are not responsible for third-party service availability, account status, or music content.
+This project is intended for learning, research, and personal use only. When using it to access services through third-party music sources, comply with local laws, the applicable music service terms, and copyright requirements. The maintainers are not responsible for third-party service availability, account status, or music content.
 
 If you find infringing content, missing license information, or inaccurate third-party notices, please contact the maintainers through [Issues](https://github.com/NEORUAA/MeiloX/issues).
 
